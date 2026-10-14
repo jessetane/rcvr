@@ -11,6 +11,7 @@ import * as mcp from './mcp.js'
 import * as voice from './voice.js'
 import * as sms from './sms.js'
 import * as templates from './templates.js'
+import { searchAvailableNumbers } from '../phone.js'
 
 export {
 	ROLE_CAPABILITIES,
@@ -444,6 +445,24 @@ const routes = [
 				throw err
 			}
 			return template
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/phone-numbers',
+		capability: 'user',
+		summary: 'Search available local phone numbers',
+		description: 'Searches for available local US phone numbers by area code before agent checkout or provisioning.',
+		parameters: {
+			query: {
+				area_code: { type: 'string', description: '3-digit US area code (e.g. 617, 415, 212)' },
+				limit: { type: 'integer', description: 'Maximum number of candidate numbers to return (default 10, max 30)' }
+			}
+		},
+		handler: async ({ query }) => {
+			const areaCode = query?.area_code || query?.areacode || query?.areaCode || '617'
+			const limit = query?.limit ? Number(query.limit) : 10
+			return searchAvailableNumbers(areaCode, { limit })
 		}
 	},
 	{
