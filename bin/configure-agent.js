@@ -2,7 +2,7 @@
 
 import 'dotenv/config'
 import db from '../db.js'
-import { provisionPhoneNumber, assignNumberToTrunk, getPhoneNumberSid, normalizePhone, assignEmergencyAddress, configurePhoneNumberSms, assignNumberToMessagingService } from '../phone.js'
+import { provisionAgentPhone } from '../phone.js'
 import { getProvider, setupOrMigrateAgent } from '../api/voice.js'
 import { applyTemplate } from '../api/templates.js'
 
@@ -48,68 +48,17 @@ console.log(`Configuring agent: ${agent.name} (${agent.id})...`)
 // 1. Determine Provider
 const voiceProvider = providerName || agent.voice_provider || 'elevenlabs'
 
-// 2. Handle Phone Number First
-let twilioNumber
+// 2. Provision / Configure Twilio Phone
 const phoneToUse = areaCodeOrPhone || agent.phone
 if (!phoneToUse) {
 	throw new Error('No phone number provided or existing. Please provide an area code or phone number.')
 }
+console.log(`Provisioning/configuring phone for agent ${agent.id} using "${phoneToUse}"...`)
+const { phone, twilio_phone_sid } = await provisionAgentPhone(agent.id, phoneToUse, { trunkSid })
+console.log(`Assigned phone: ${phone} (SID: ${twilio_phone_sid})`)
 
-if (phoneToUse.startsWith('+') || phoneToUse.length > 3) {
-	const normalized = normalizePhone(phoneToUse)
-	console.log(`Using phone number: ${normalized}...`)
-	const sid = await getPhoneNumberSid(normalized)
-	twilioNumber = { phone_number: normalized, sid }
-} else {
-	console.log(`Provisioning new Twilio number in ${phoneToUse}...`)
-	twilioNumber = await provisionPhoneNumber(phoneToUse)
-	console.log(`Purchased: ${twilioNumber.phone_number} (SID: ${twilioNumber.sid})`)
-}
-
-// Ensure emergency address is assigned to the phone number
-try {
-	console.log('Assigning emergency address to new number...')
-	await assignEmergencyAddress(twilioNumber.sid)
-} catch (err) {
-	console.error(`Warning: Could not assign emergency address: ${err.message}`)
-}
-
-// 3. Ensure Trunk Assignment
-console.log('Ensuring number is assigned to Twilio SIP Trunk...')
-try {
-	await assignNumberToTrunk(trunkSid, twilioNumber.sid)
-} catch (err) {
-	if (err.message.includes('already exists') || err.message.includes('already assigned')) {
-		console.log('Number already assigned to trunk.')
-	} else {
-		throw err
-	}
-}
-
-// 4. Configure SMS Webhook
-if (process.env.APP_URL) {
-	const appUrl = process.env.APP_URL.replace(/\/+$/, '')
-	const smsUrl = `${appUrl}/webhook/sms`
-	console.log(`Configuring SMS webhook: ${smsUrl}...`)
-	try {
-		await configurePhoneNumberSms(twilioNumber.sid, smsUrl)
-	} catch (err) {
-		console.error(`Warning: Could not configure SMS webhook: ${err.message}`)
-	}
-}
-
-// 5. Assign to Messaging Service
-if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
-	console.log(`Assigning number to Messaging Service: ${process.env.TWILIO_MESSAGING_SERVICE_SID}...`)
-	try {
-		await assignNumberToMessagingService(twilioNumber.sid)
-	} catch (err) {
-		console.error(`Warning: Could not assign number to messaging service: ${err.message}`)
-	}
-}
-
-// 6. Update agent object for agent setup
-agent.phone = twilioNumber.phone_number
+// 3. Update agent object for voice setup
+agent.phone = phone
 const allMembers = db.prepare(`
 	SELECT at.display_name as name, COALESCE(at.phone, '') as phone, at.email, at.description, at.on_call
 	FROM agent_team at
@@ -118,7 +67,7 @@ const allMembers = db.prepare(`
 agent.all_members = allMembers
 agent.on_call_members = allMembers.filter(m => m.on_call === 1)
 
-// 6. Setup or Migrate Voice Agent
+// 4. Setup or Migrate Voice Agent
 const { agentId } = await setupOrMigrateAgent(agent, voiceProvider, {
 	termination_uri: sipTerminationUri,
 	username: sipUsername,
@@ -126,13 +75,12 @@ const { agentId } = await setupOrMigrateAgent(agent, voiceProvider, {
 	trunkSid
 })
 
-// 7. Final DB Update
-db.prepare('UPDATE agents SET phone = NULL WHERE phone = ? AND id != ?').run(twilioNumber.phone_number, agent.id)
+// 5. Final DB Update
 db.prepare(`
 	UPDATE agents
-	SET phone = ?, voice_agent_id = ?, voice_provider = ?, updated_at = datetime('now')
+	SET voice_agent_id = ?, voice_provider = ?, updated_at = datetime('now')
 	WHERE id = ?
-`).run(twilioNumber.phone_number, agentId, voiceProvider, agent.id)
+`).run(agentId, voiceProvider, agent.id)
 
 console.log('\nSuccessfully configured agent.')
 console.log(`Agent: ${agent.name}`)

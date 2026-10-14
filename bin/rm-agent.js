@@ -2,7 +2,7 @@
 
 import 'dotenv/config'
 import db from '../db.js'
-import { getPhoneNumberSid, releasePhoneNumber } from '../phone.js'
+import { releaseAgentPhone } from '../phone.js'
 import { getProvider } from '../api/voice.js'
 
 const args = process.argv.slice(2)
@@ -42,15 +42,10 @@ if (agent.voice_provider && agent.voice_agent_id) {
 
 // 2. Teardown Twilio Resources (Optional)
 if (releasePhone) {
-	if (agent.phone) {
-		try {
-			console.log(`Releasing phone number ${agent.phone} from Twilio...`)
-			const sid = await getPhoneNumberSid(agent.phone)
-			await releasePhoneNumber(sid)
-			console.log('Phone number released.')
-		} catch (err) {
-			console.error(`Warning: Could not release phone number from Twilio: ${err.message}`)
-		}
+	if (agent.phone || agent.twilio_phone_sid) {
+		console.log(`Releasing phone number ${agent.phone || agent.twilio_phone_sid} from Twilio...`)
+		await releaseAgentPhone(agent.id)
+		console.log('Phone number released.')
 	} else {
 		console.log('No phone number associated with this agent to release from Twilio.')
 	}

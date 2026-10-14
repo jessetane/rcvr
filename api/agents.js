@@ -1,8 +1,8 @@
 import crypto from 'crypto'
 import db from '../db.js'
-import { normalizePhone, sendSms } from '../phone.js'
+import { normalizePhone, sendSms, releaseAgentPhone } from '../phone.js'
 import { validateAndNormalizeIdentifier, sendMail, getAppName } from '../util.js'
-import { setupOrMigrateAgent } from './voice.js'
+import { setupOrMigrateAgent, getProvider } from './voice.js'
 import { getUserByIdentifier } from './auth.js'
 import { applyTemplate } from './templates.js'
 
@@ -15,7 +15,9 @@ export {
 	addMember,
 	updateMember,
 	removeMember,
-	syncVoiceTools
+	syncVoiceTools,
+	cancelAgentPhone,
+	reconcileExpiredPhones
 }
 
 function list (userId) {
@@ -418,3 +420,57 @@ async function syncVoiceTools (agentId) {
 		console.error('[MCP Sync] Failed to sync agent voice tools:', err)
 	}
 }
+
+async function cancelAgentPhone (agentId) {
+	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
+	if (!agent) {
+		const err = new Error('agent not found')
+		err.status = 404
+		throw err
+	}
+	if (agent.voice_provider && agent.phone) {
+		try {
+			const provider = getProvider(agent.voice_provider)
+			await provider.deletePhoneNumber(agent.phone)
+			console.log(`[Cancel] Unlinked phone ${agent.phone} from voice provider ${agent.voice_provider}`)
+		} catch (err) {
+			console.warn(`[Cancel] Warning: Failed to unlink phone from voice provider: ${err.message}`)
+		}
+	}
+	db.prepare(`
+		UPDATE agents
+		SET status = 'canceled',
+			period_end = datetime('now', '+3 days'),
+			updated_at = datetime('now')
+		WHERE id = ?
+	`).run(agentId)
+	console.log(`[Cancel] Agent ${agentId} canceled. 3-day grace period started for phone ${agent.phone || '(none)'}`)
+	return true
+}
+
+async function reconcileExpiredPhones () {
+	const expiredAgents = db.prepare(`
+		SELECT id, name, phone, twilio_phone_sid, voice_provider
+		FROM agents
+		WHERE status = 'canceled'
+			AND phone IS NOT NULL
+			AND period_end IS NOT NULL
+			AND period_end <= datetime('now')
+	`).all()
+	for (const agent of expiredAgents) {
+		console.log(`[Teardown] Grace period expired for agent ${agent.name} (${agent.id}), releasing phone ${agent.phone}...`)
+		if (agent.voice_provider && agent.phone) {
+			try {
+				const provider = getProvider(agent.voice_provider)
+				await provider.deletePhoneNumber(agent.phone)
+			} catch (err) {}
+		}
+		try {
+			await releaseAgentPhone(agent.id)
+			console.log(`[Teardown] Successfully released phone for agent ${agent.id}`)
+		} catch (err) {
+			console.error(`[Teardown] Failed to release phone for agent ${agent.id}:`, err.message)
+		}
+	}
+}
+

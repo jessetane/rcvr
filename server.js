@@ -48,6 +48,8 @@ const indexTemplate = fs.readFileSync(path.join(__dirname, 'public', 'index.html
 await runMigrations()
 await api.interactions.reconcilePendingSummaries().catch(e => console.error('[Reconcile Startup Error]', e))
 setInterval(() => api.interactions.reconcilePendingSummaries().catch(e => console.error('[Reconcile Interval Error]', e)), 5 * 60 * 1000)
+await api.agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Startup Error]', e))
+setInterval(() => api.agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Interval Error]', e)), 60 * 60 * 1000)
 
 const PORT = process.env.PORT || 8080
 const { version } = JSON.parse(fs.readFileSync('./package.json', 'utf8'))
