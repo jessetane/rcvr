@@ -202,19 +202,21 @@ function parseUA (ua) {
 	return `${device} • ${browser}`
 }
 
-function resolveTemplate (template, context) {
+function resolveTemplate (template, context, { preserveUnknown = false } = {}) {
 	if (!template || typeof template !== 'string') return ''
 	return template.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, (match, path) => {
 		if (path === 'first_message') {
 			if (context?.first_message) return context.first_message
 			const found = context?.messages?.find(m => (m.type === 'text' || !m.type) && (m.content || m.text))
-			return found?.content || found?.text || ''
+			if (found) return found.content || found.text || ''
+			return preserveUnknown ? match : ''
 		}
 		if (path === 'last_message') {
 			if (context?.last_message) return context.last_message
 			const rev = context?.messages ? [...context.messages].reverse() : []
 			const found = rev.find(m => (m.type === 'text' || !m.type) && (m.content || m.text))
-			return found?.content || found?.text || ''
+			if (found) return found.content || found.text || ''
+			return preserveUnknown ? match : ''
 		}
 		if (path.includes('.')) {
 			const parts = path.split('.')
@@ -224,6 +226,7 @@ function resolveTemplate (template, context) {
 				curr = curr[part]
 			}
 			if (curr !== undefined && curr !== null) return String(curr)
+			return preserveUnknown ? match : ''
 		}
 		if (context?.[path] !== undefined && context?.[path] !== null) {
 			return context[path]
@@ -231,7 +234,7 @@ function resolveTemplate (template, context) {
 		if (context?.extracted_data?.[path] !== undefined && context?.extracted_data?.[path] !== null) {
 			return context.extracted_data[path]
 		}
-		return ''
+		return preserveUnknown ? match : ''
 	}).trim()
 }
 

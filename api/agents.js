@@ -44,7 +44,6 @@ async function create (body = {}, userId = null) {
 	const voiceSettings = typeof templated.voice_settings === 'string' ? templated.voice_settings : JSON.stringify(templated.voice_settings || {})
 	const emergencyPhone = templated.emergency_phone ? normalizePhone(templated.emergency_phone) : ''
 	const newAgentId = (body.id || '').trim() || crypto.randomBytes(16).toString('hex')
-
 	const agent = db.prepare(`
 		INSERT INTO agents (
 			id, name, description, system_prompt, first_message, schema,
@@ -52,7 +51,6 @@ async function create (body = {}, userId = null) {
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')
 		RETURNING *
 	`).get(newAgentId, name, description, systemPrompt, firstMessage, schema, timezone, voiceProvider, voiceSettings, emergencyPhone)
-
 	if (userId) {
 		const user = db.prepare('SELECT display_name FROM users WHERE id = ?').get(userId)
 		const userPhone = db.prepare(`
@@ -61,13 +59,11 @@ async function create (body = {}, userId = null) {
 		const userEmail = db.prepare(`
 			SELECT identifier FROM user_identities WHERE user_id = ? AND provider = 'email' LIMIT 1
 		`).get(userId)?.identifier || ''
-
 		db.prepare(`
 			INSERT INTO agent_team (agent_id, user_id, role, display_name, phone, email)
 			VALUES (?, ?, 'admin', ?, ?, ?)
 		`).run(agent.id, userId, user?.display_name || '', userPhone, userEmail)
 	}
-
 	console.log(`[Agent] Created new agent ${agent.id} (${agent.name})${userId ? ` by user ${userId}` : ''}`)
 	return agent
 }

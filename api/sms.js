@@ -349,7 +349,7 @@ function buildSmsSystemPrompt (agent, callerPhone = null, interactionId = null) 
 			timezone: agent.timezone || 'America/New_York'
 		}
 	}
-	basePrompt = resolveTemplate(basePrompt, agentContext)
+	basePrompt = resolveTemplate(basePrompt, agentContext, { preserveUnknown: true })
 	if (basePrompt) sections.push(basePrompt)
 	sections.push(`## SMS Text Channel Guidelines
 - You are communicating with the user via SMS text messages.

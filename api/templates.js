@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import { resolveTemplate } from '../util.js'
 
 export {
 	listTemplates,
@@ -25,11 +24,9 @@ function loadTemplatesFromDisk () {
 		const metaPath = path.join(dirPath, 'meta.json')
 		const promptPath = path.join(dirPath, 'prompt.md')
 		const schemaPath = path.join(dirPath, 'schema.json')
-
 		if (!fs.existsSync(metaPath) || !fs.existsSync(promptPath) || !fs.existsSync(schemaPath)) {
 			continue
 		}
-
 		try {
 			const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
 			const prompt = fs.readFileSync(promptPath, 'utf8').trim()
@@ -76,7 +73,7 @@ function listTemplates () {
 
 function getTemplate (templateId = DEFAULT_TEMPLATE_ID) {
 	const map = getTemplatesMap()
-	const template = map.get(templateId) || map.get(DEFAULT_TEMPLATE_ID)
+	const template = map.get(templateId)
 	if (!template) {
 		return null
 	}
@@ -88,23 +85,14 @@ function getTemplate (templateId = DEFAULT_TEMPLATE_ID) {
 }
 
 function applyTemplate (target = {}, templateId = DEFAULT_TEMPLATE_ID) {
-	const template = getTemplate(templateId)
+	const template = getTemplate(templateId) || getTemplate(DEFAULT_TEMPLATE_ID)
 	if (!template) return target
-	const agentContext = {
-		agent: {
-			name: target.name || 'this service',
-			description: target.description || '',
-			phone: target.phone || '',
-			emergency_phone: target.emergency_phone || '',
-			timezone: target.timezone || 'America/New_York'
-		}
-	}
 	const firstMessage = target.first_message !== undefined
 		? target.first_message
-		: resolveTemplate(template.first_message, agentContext)
+		: template.first_message
 	const systemPrompt = target.system_prompt !== undefined
 		? target.system_prompt
-		: resolveTemplate(template.system_prompt, agentContext)
+		: template.system_prompt
 	const schema = target.schema !== undefined
 		? target.schema
 		: JSON.stringify(template.schema)
@@ -112,7 +100,6 @@ function applyTemplate (target = {}, templateId = DEFAULT_TEMPLATE_ID) {
 	const voiceSettings = target.voice_settings !== undefined
 		? target.voice_settings
 		: template.voice_settings
-
 	return {
 		...target,
 		first_message: firstMessage,

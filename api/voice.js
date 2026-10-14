@@ -37,20 +37,27 @@ class VoiceProvider {
 		return key
 	}
 
+	getAgentContext (options) {
+		return {
+			agent: {
+				name: options.name || 'this service',
+				description: options.description || '',
+				phone: options.phone || '',
+				emergency_phone: options.emergency_phone || '',
+				timezone: options.timezone || 'America/New_York'
+			}
+		}
+	}
+
+	buildFirstMessage (options) {
+		return resolveTemplate(options.first_message || '', this.getAgentContext(options), { preserveUnknown: true })
+	}
+
 	buildSystemPrompt (options) {
 		const sections = []
 		let basePrompt = (options.system_prompt || '').replace(/\n## Tools Available to You[\s\S]*/i, '').trim()
 		if (basePrompt) {
-			const agentContext = {
-				agent: {
-					name: options.name || 'this service',
-					description: options.description || '',
-					phone: options.phone || '',
-					emergency_phone: options.emergency_phone || '',
-					timezone: options.timezone || 'America/New_York'
-				}
-			}
-			basePrompt = resolveTemplate(basePrompt, agentContext)
+			basePrompt = resolveTemplate(basePrompt, this.getAgentContext(options), { preserveUnknown: true })
 			sections.push(basePrompt)
 		}
 		const members = options.all_members || options.on_call_members || []
@@ -713,7 +720,7 @@ class ElevenLabsProvider extends VoiceProvider {
 			name: options.name,
 			conversation_config: {
 				agent: {
-					first_message: options.first_message,
+					first_message: this.buildFirstMessage(options),
 					prompt: promptConfig
 				}
 			}
@@ -743,7 +750,7 @@ class ElevenLabsProvider extends VoiceProvider {
 			name: config.name,
 			conversation_config: {
 				agent: {
-					first_message: config.first_message,
+					first_message: this.buildFirstMessage(config),
 					prompt: promptConfig
 				}
 			}
@@ -1179,7 +1186,7 @@ class RetellProvider extends VoiceProvider {
 		])
 		const llm = await this.apiRequest('https://api.retellai.com/create-retell-llm', 'POST', {
 			general_prompt: systemPrompt,
-			begin_message: options.first_message,
+			begin_message: this.buildFirstMessage(options),
 			model: options.model || process.env.RETELL_MODEL || 'gemini-2.5-flash',
 			start_speaker: 'agent',
 			general_tools: generalTools,
@@ -1209,7 +1216,7 @@ class RetellProvider extends VoiceProvider {
 			this.buildTools(config)
 		])
 		const llmUpdate = {
-			begin_message: config.first_message,
+			begin_message: this.buildFirstMessage(config),
 			general_prompt: systemPrompt,
 			general_tools: generalTools,
 			mcps: this.buildMcps(config)
@@ -1218,6 +1225,7 @@ class RetellProvider extends VoiceProvider {
 		if (model) llmUpdate.model = model
 		await this.apiRequest(`https://api.retellai.com/update-retell-llm/${llmId}`, 'PATCH', llmUpdate)
 		const agentBody = {}
+		if (config.name) agentBody.agent_name = config.name
 		this.applyVoiceConfig(agentBody, config)
 		if (config.webhook_url) {
 			agentBody.webhook_url = config.webhook_url
