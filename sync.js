@@ -36,6 +36,7 @@ export async function syncInfrastructure () {
 				} else {
 					console.log(`[Infra Sync] Twilio SMS webhook for ${phone} is up to date`)
 				}
+				db.prepare(`UPDATE agents SET twilio_phone_sid = ? WHERE phone = ? AND (twilio_phone_sid IS NULL OR trim(twilio_phone_sid) = '')`).run(details.sid, phone)
 				if (process.env.TWILIO_MESSAGING_SERVICE_SID && !messagingServiceSids.includes(details.sid)) {
 					console.log(`[Infra Sync] Adding ${phone} (${details.sid}) to Twilio Messaging Service...`)
 					await assignNumberToMessagingService(details.sid)
