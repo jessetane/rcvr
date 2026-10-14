@@ -2,7 +2,7 @@
 
 ## Overview
 
-Triage is a multi-tenant AI Interaction Management platform. It unifies real-time voice bots (ElevenLabs or Retell over Twilio SIP), bidirectional SMS messaging (Twilio + Gemini), dynamic schema extraction, Model Context Protocol (MCP) tooling, and a real-time collaborative single-page application (SPA) dashboard.
+This is a multi-tenant AI Interaction Management platform. It unifies real-time voice bots (ElevenLabs or Retell over Twilio SIP), bidirectional SMS messaging (Twilio + Gemini), dynamic schema extraction, Model Context Protocol (MCP) tooling, and a real-time collaborative single-page application (SPA) dashboard.
 
 The backend processes telephony and messaging webhooks, orchestrates post-interaction structured schema extraction via Gemini, manages passwordless OTP authentication (Twilio Verify), broadcasts real-time updates over WebSocket RPC, and serves the agent dashboard.
 
@@ -89,7 +89,7 @@ The platform isolates all operations by agent/tenant:
 
 ### 3. Model Context Protocol (MCP) & OAuth Layer
 - In-call JSON-RPC MCP server (`POST /api/agents/:id/mcp`) exposing real-time telephony tools (`send_sms`, `list_sms`, `search_interactions`, `get_interaction`).
-- Top-level JSON-RPC MCP server exposing the `api_http` tool for unified API access and the `triage://api/spec` OpenAPI resource.
+- Top-level JSON-RPC MCP server exposing the `api_http` tool for unified API access and the `mcp://api/spec` OpenAPI resource.
 - RFC 8414 & RFC 9728 OAuth 2.0 Authorization Server with PKCE for external agents and MCP clients (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`).
 - Unified `sessions` table managing all authentication and OAuth lifecycles (`challenge`, `oauth_consent`, `oauth_code`, `oauth_state`, `cookie`, and `bearer`).
 - External MCP client with automated OAuth 2.0 PKCE discovery and tool syncing with voice providers.
@@ -112,10 +112,15 @@ The platform isolates all operations by agent/tenant:
 
 ```
 PORT                         HTTP & WebSocket server port (default: 8080)
-APP_NAME                     Application display name (default: Triage)
+APP_NAME                     Application display name (default: MyApp)
+APP_DESCRIPTION              Application description (default: App Description)
 APP_URL                      Public base URL for webhooks and OAuth redirects
+COMPANY_NAME                 Legal entity / holding company name (default: Example LLC)
+COMPANY_SHORT_NAME           Company short name (default: Example)
+COMPANY_URL                  Company website URL (default: https://example.com)
+COMPANY_EMAIL                Company contact email (default: info@example.com)
 APP_SECRET                   Secret for signing MCP tokens, OAuth consent, and internal auth
-DB_FILE                      Path to SQLite database (default: ./triage.db)
+DB_FILE                      Path to SQLite database (default: ./data.db)
 TIMEZONE                     Default timezone for agent operations (default: America/New_York)
 ALLOWED_REDIRECT_DOMAINS     Comma-separated allowed domains and schemes for OAuth redirects
 MAILGUN_API_KEY              Mailgun API key for passwordless email magic link delivery

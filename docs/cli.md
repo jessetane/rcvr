@@ -44,7 +44,7 @@ node bin/rm-agent.js <agentIdOrName> [--release-phone]
 node bin/configure-trunk.js <application-name> <provider-name> [<origination-uri>]
 ```
 
-- **Example:** `node bin/configure-trunk.js triage elevenlabs`
+- **Example:** `node bin/configure-trunk.js myapp elevenlabs`
 
 ### Infrastructure Webhook Sync
 `sync-infra.js` synchronizes all Twilio SMS webhook URLs and voice provider webhook endpoints with the current `APP_URL` specified in `.env`.

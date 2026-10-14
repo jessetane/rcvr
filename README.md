@@ -1,4 +1,4 @@
-# Triage AI
+# AI Interaction Management Platform
 
 A multi-tenant, omnichannel AI interaction management platform that replaces traditional answering services with intelligent voice bots, automated SMS conversational workflows, dynamic schema extraction and triage, and a real-time collaborative dashboard.
 
@@ -115,15 +115,20 @@ Key environment variables configured in `.env`:
 | Variable | Description | Default |
 | :--- | :--- | :--- |
 | `PORT` | HTTP & WebSocket server port | `8080` |
-| `APP_NAME` | Application brand name | `Triage` |
+| `APP_NAME` | Application brand name | `MyApp` |
+| `APP_DESCRIPTION` | Application description for metadata and API spec | `App Description` |
 | `APP_URL` | Public application base URL for webhooks and OAuth redirects | — |
+| `COMPANY_NAME` | Legal entity / holding company name | `Example LLC` |
+| `COMPANY_SHORT_NAME` | Short company name displayed in footer and legal text | `Example` |
+| `COMPANY_URL` | Company website URL linked in the footer | `https://example.com` |
+| `COMPANY_EMAIL` | Contact email displayed in Privacy Policy and Terms | `info@example.com` |
 | `APP_SECRET` | Secret key used for signing MCP tokens, OAuth consent, and internal auth | — |
-| `DB_FILE` | SQLite database file path | `./triage.db` |
+| `DB_FILE` | SQLite database file path | `./data.db` |
 | `TIMEZONE` | Default timezone for agent operation schedules | `America/New_York` |
 | `ALLOWED_REDIRECT_DOMAINS` | Allowed domains and URI schemes for OAuth redirection | `localhost,127.0.0.1,...` |
 | `MAILGUN_API_KEY` | Mailgun API key for email OTP delivery | — |
 | `MAILGUN_DOMAIN` | Mailgun sending domain | — |
-| `MAILGUN_SENDER` | Mailgun from-address header | `Triage <no-reply@...>` |
+| `MAILGUN_SENDER` | Mailgun from-address header | `<APP_NAME> <no-reply@...>` |
 | `GEMINI_API_KEY` | Google Gemini API key | — |
 | `GEMINI_MODEL_SMS` | Gemini model for real-time SMS conversation | `gemini-3.8-flash` |
 | `GEMINI_MODEL_SUMMARIZER` | Gemini model for structured interaction summarization | `gemini-3.5-flash-lite` |
