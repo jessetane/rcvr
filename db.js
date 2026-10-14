@@ -6,6 +6,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 const dbPath = process.env.DB_FILE || path.join(__dirname, 'data.db')
 const db = new Database(dbPath)
+db.pragma('busy_timeout = 5000')
+db.pragma('journal_mode = WAL')
 db.pragma('foreign_keys = ON')
 
 db.exec(`DROP TABLE IF EXISTS verifications`)
@@ -24,7 +26,7 @@ db.exec(`
     name                    TEXT NOT NULL,
     description             TEXT DEFAULT '',
     voice_agent_id          TEXT,
-    voice_provider          TEXT DEFAULT 'elevenlabs',
+    voice_provider          TEXT DEFAULT 'retell',
     phone                   TEXT,
     system_prompt           TEXT DEFAULT '',
     first_message           TEXT DEFAULT '',
@@ -34,6 +36,14 @@ db.exec(`
     voice_id                TEXT DEFAULT NULL,
     voice_speed             REAL DEFAULT 0.0,
     voice_settings          TEXT DEFAULT '{}',
+    status                  TEXT NOT NULL DEFAULT 'draft',
+    plan                    TEXT DEFAULT 'starter',
+    allow_overages          INTEGER NOT NULL DEFAULT 0,
+    stripe_customer_id      TEXT DEFAULT NULL,
+    stripe_subscription_id  TEXT DEFAULT NULL,
+    period_start            TEXT DEFAULT NULL,
+    period_end              TEXT DEFAULT NULL,
+    twilio_phone_sid        TEXT DEFAULT NULL,
     created_at              TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at              TEXT NOT NULL DEFAULT (datetime('now'))
   )
@@ -45,6 +55,30 @@ try {
 try {
   db.exec(`ALTER TABLE agents ADD COLUMN timezone TEXT DEFAULT 'America/New_York'`)
   db.exec(`UPDATE agents SET timezone = 'America/New_York' WHERE timezone IS NULL`)
+} catch (e) {}
+try {
+	db.exec(`ALTER TABLE agents ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'`)
+} catch (e) {}
+try {
+	db.exec(`ALTER TABLE agents ADD COLUMN plan TEXT DEFAULT 'starter'`)
+} catch (e) {}
+try {
+	db.exec(`ALTER TABLE agents ADD COLUMN allow_overages INTEGER NOT NULL DEFAULT 0`)
+} catch (e) {}
+try {
+	db.exec(`ALTER TABLE agents ADD COLUMN stripe_customer_id TEXT DEFAULT NULL`)
+} catch (e) {}
+try {
+	db.exec(`ALTER TABLE agents ADD COLUMN stripe_subscription_id TEXT DEFAULT NULL`)
+} catch (e) {}
+try {
+	db.exec(`ALTER TABLE agents ADD COLUMN period_start TEXT DEFAULT NULL`)
+} catch (e) {}
+try {
+	db.exec(`ALTER TABLE agents ADD COLUMN period_end TEXT DEFAULT NULL`)
+} catch (e) {}
+try {
+	db.exec(`ALTER TABLE agents ADD COLUMN twilio_phone_sid TEXT DEFAULT NULL`)
 } catch (e) {}
 
 db.exec(`
@@ -136,12 +170,18 @@ db.exec(`
     resolved_at             TEXT,
     internal_notes          TEXT,
     channel                 TEXT DEFAULT 'voice',
+    billable                INTEGER NOT NULL DEFAULT 1,
     summarized_at           TEXT,
     updated_at              TEXT NOT NULL DEFAULT (datetime('now'))
   )
 `)
 
+try {
+	db.exec(`ALTER TABLE interactions ADD COLUMN billable INTEGER NOT NULL DEFAULT 1`)
+} catch (e) {}
+
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_created_at ON interactions (created_at DESC)`)
+db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_billing ON interactions (agent_id, billable, created_at)`)
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS interaction_messages (
