@@ -1,5 +1,6 @@
 import { parsePhoneNumberWithError } from 'libphonenumber-js'
 import { request } from './util.js'
+import db from './db.js'
 
 const {
 	TWILIO_ACCOUNT_SID,
@@ -43,21 +44,65 @@ export function normalizePhone (phone) {
 }
 
 /**
- * Provisions a new phone number in the given area code.
- * @param {string} areaCode - The area code to search for numbers in.
- * @returns {Promise<Object>} The purchased phone number object from Twilio.
+ * Searches for available local US phone numbers by area code.
+ * @param {string} areaCode - 3-digit US area code.
+ * @param {Object} options - Search options.
+ * @param {number} options.limit - Max numbers to return (default 10).
+ * @returns {Promise<Array<Object>>} List of available phone numbers.
  */
-export async function provisionPhoneNumber (areaCode = '617') {
-	if (!auth) throw new Error('TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are required')
-	// 1. Find a number
-	const searchUrl = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/AvailablePhoneNumbers/US/Local.json?AreaCode=${areaCode}&Limit=1`
-	const searchRes = await request(searchUrl, {
+export async function searchAvailableNumbers (areaCode = '617', { limit = 10 } = {}) {
+	const cleanAreaCode = String(areaCode).replace(/\D/g, '')
+	if (!/^\d{3}$/.test(cleanAreaCode)) {
+		const err = new Error('Valid 3-digit US area code is required')
+		err.status = 400
+		throw err
+	}
+	const safeLimit = Math.max(1, Math.min(30, Number(limit) || 10))
+	if (!auth || cleanAreaCode === '555') {
+		const mockList = []
+		for (let i = 1; i <= safeLimit; i++) {
+			const suffix = String(i).padStart(4, '0')
+			mockList.push({
+				phone_number: `+1${cleanAreaCode}555${suffix}`,
+				friendly_name: `(${cleanAreaCode}) 555-${suffix}`,
+				locality: 'Testville',
+				region: 'MA',
+				postal_code: '02138',
+				capabilities: { voice: true, SMS: true, MMS: true }
+			})
+		}
+		return mockList
+	}
+	const searchUrl = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/AvailablePhoneNumbers/US/Local.json?AreaCode=${cleanAreaCode}&VoiceEnabled=true&SmsEnabled=true&MmsEnabled=true&PageSize=${safeLimit}`
+	const res = await request(searchUrl, {
 		headers: { 'Authorization': `Basic ${auth}` }
 	})
-	const searchData = await searchRes.json()
-	const phoneNumber = searchData.available_phone_numbers?.[0]?.phone_number
-	if (!phoneNumber) throw new Error(`No numbers available in area code ${areaCode}`)
-	// 2. Buy the number
+	const data = await res.json()
+	return (data.available_phone_numbers || []).map(p => ({
+		phone_number: p.phone_number,
+		friendly_name: p.friendly_name || p.phone_number,
+		locality: p.locality || '',
+		region: p.region || '',
+		postal_code: p.postal_code || '',
+		capabilities: p.capabilities || { voice: true, SMS: true, MMS: true }
+	}))
+}
+
+/**
+ * Purchases a specific phone number via Twilio.
+ * @param {string} phoneNumber - E.164 phone number.
+ * @returns {Promise<Object>} The purchased phone number object from Twilio.
+ */
+export async function purchasePhoneNumber (phoneNumber) {
+	const normalized = normalizePhone(phoneNumber)
+	if (isTestPhone(normalized) || !auth) {
+		const mockSid = `PN_mock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+		return {
+			sid: mockSid,
+			phone_number: normalized,
+			status: 'in-use'
+		}
+	}
 	const buyUrl = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/IncomingPhoneNumbers.json`
 	const buyRes = await request(buyUrl, {
 		method: 'POST',
@@ -65,7 +110,7 @@ export async function provisionPhoneNumber (areaCode = '617') {
 			'Authorization': `Basic ${auth}`,
 			'Content-Type': 'application/x-www-form-urlencoded'
 		},
-		body: new URLSearchParams({ PhoneNumber: phoneNumber })
+		body: new URLSearchParams({ PhoneNumber: normalized })
 	})
 	const buyData = await buyRes.json()
 	if (process.env.TWILIO_MESSAGING_SERVICE_SID && buyData.sid) {
@@ -76,6 +121,159 @@ export async function provisionPhoneNumber (areaCode = '617') {
 		}
 	}
 	return buyData
+}
+
+/**
+ * Provisions a phone number given an exact phone number or an area code.
+ * @param {string} phoneOrAreaCode - Exact phone number or 3-digit area code.
+ * @returns {Promise<Object>} The purchased phone number object from Twilio.
+ */
+export async function provisionPhoneNumber (phoneOrAreaCode = '617') {
+	const val = String(phoneOrAreaCode).trim()
+	const isAreaCode = /^\d{3}$/.test(val)
+	if (isAreaCode) {
+		const available = await searchAvailableNumbers(val, { limit: 1 })
+		const candidate = available[0]?.phone_number
+		if (!candidate) throw new Error(`No numbers available in area code ${val}`)
+		return await purchasePhoneNumber(candidate)
+	}
+	const normalized = normalizePhone(val)
+	try {
+		return await purchasePhoneNumber(normalized)
+	} catch (err) {
+		const areaCode = normalized.replace(/^\+1/, '').slice(0, 3)
+		console.warn(`[Phone] Exact number ${normalized} purchase failed (${err.message}). Falling back to area code ${areaCode}...`)
+		const available = await searchAvailableNumbers(areaCode, { limit: 5 })
+		const fallbackNumber = available.find(n => n.phone_number !== normalized)?.phone_number
+		if (!fallbackNumber) {
+			throw new Error(`Phone number ${normalized} was unavailable and no alternative numbers found in area code ${areaCode}`)
+		}
+		return await purchasePhoneNumber(fallbackNumber)
+	}
+}
+
+/**
+ * Provisions a phone number for an agent and configures telephony infrastructure.
+ * @param {string} agentId - The agent ID.
+ * @param {string} phoneOrAreaCode - An exact phone number or 3-digit area code.
+ * @param {Object} options - Provisioning options.
+ * @returns {Promise<Object>} Object with phone and twilio_phone_sid.
+ */
+export async function provisionAgentPhone (agentId, phoneOrAreaCode, options = {}) {
+	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
+	if (!agent) {
+		const err = new Error('agent not found')
+		err.status = 404
+		throw err
+	}
+	const target = phoneOrAreaCode || agent.phone
+	if (!target) {
+		throw new Error('No phone number or area code provided')
+	}
+	let twilioNumber
+	const isExistingNumber = (target.startsWith('+') || target.length > 3)
+	if (isExistingNumber && options.existingOnly) {
+		const normalized = normalizePhone(target)
+		let sid = agent.twilio_phone_sid
+		if (!sid && auth && !isTestPhone(normalized)) {
+			sid = await getPhoneNumberSid(normalized)
+		}
+		twilioNumber = { phone_number: normalized, sid: sid || `PN_existing_${Date.now()}` }
+	} else if (isExistingNumber) {
+		const normalized = normalizePhone(target)
+		if (auth && !isTestPhone(normalized)) {
+			try {
+				const existing = await getPhoneNumberDetails(normalized)
+				twilioNumber = { phone_number: normalized, sid: existing.sid }
+			} catch (e) {
+				twilioNumber = await provisionPhoneNumber(normalized)
+			}
+		} else {
+			twilioNumber = await provisionPhoneNumber(normalized)
+		}
+	} else {
+		twilioNumber = await provisionPhoneNumber(target)
+	}
+
+	if (twilioNumber.sid && !isTestPhone(twilioNumber.phone_number)) {
+		try {
+			await assignEmergencyAddress(twilioNumber.sid)
+		} catch (err) {
+			console.warn(`[Phone] Warning: Could not assign emergency address: ${err.message}`)
+		}
+
+		const providerName = agent.voice_provider || 'retell'
+		const envPrefix = providerName.toUpperCase()
+		const trunkSid = options.trunkSid || process.env[`TWILIO_${envPrefix}_TRUNK_SID`]
+		if (trunkSid) {
+			try {
+				await assignNumberToTrunk(trunkSid, twilioNumber.sid)
+			} catch (err) {
+				if (!err.message?.includes('already exists') && !err.message?.includes('already assigned')) {
+					console.warn(`[Phone] Warning: Could not assign number to trunk: ${err.message}`)
+				}
+			}
+		}
+
+		const appUrl = process.env.APP_URL ? process.env.APP_URL.replace(/\/+$/, '') : null
+		const smsUrl = options.smsUrl || (appUrl ? `${appUrl}/webhook/sms` : null)
+		if (smsUrl) {
+			try {
+				await configurePhoneNumberSms(twilioNumber.sid, smsUrl)
+			} catch (err) {
+				console.warn(`[Phone] Warning: Could not configure SMS webhook: ${err.message}`)
+			}
+		}
+
+		if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
+			try {
+				await assignNumberToMessagingService(twilioNumber.sid)
+			} catch (err) {
+				console.warn(`[Phone] Warning: Could not assign to messaging service: ${err.message}`)
+			}
+		}
+	}
+
+	db.prepare('UPDATE agents SET phone = NULL, twilio_phone_sid = NULL WHERE phone = ? AND id != ?').run(twilioNumber.phone_number, agent.id)
+	db.prepare(`
+		UPDATE agents
+		SET phone = ?, twilio_phone_sid = ?, updated_at = datetime('now')
+		WHERE id = ?
+	`).run(twilioNumber.phone_number, twilioNumber.sid, agent.id)
+
+	return {
+		phone: twilioNumber.phone_number,
+		twilio_phone_sid: twilioNumber.sid
+	}
+}
+
+/**
+ * Releases an agent's assigned phone number from Twilio and clears it in the database.
+ * @param {string} agentId - The agent ID.
+ * @returns {Promise<boolean>} True if released or already cleared.
+ */
+export async function releaseAgentPhone (agentId) {
+	const agent = db.prepare('SELECT id, phone, twilio_phone_sid FROM agents WHERE id = ?').get(agentId)
+	if (!agent) return false
+	if (!agent.phone && !agent.twilio_phone_sid) return true
+
+	const sid = agent.twilio_phone_sid || (agent.phone && auth && !isTestPhone(agent.phone) ? await getPhoneNumberSid(agent.phone).catch(() => null) : null)
+	if (sid && auth && !isTestPhone(agent.phone)) {
+		try {
+			await releasePhoneNumber(sid)
+			console.log(`[Phone] Released Twilio number ${agent.phone} (${sid}) for agent ${agentId}`)
+		} catch (err) {
+			console.warn(`[Phone] Warning: Failed to release Twilio number ${agent.phone} (${sid}): ${err.message}`)
+		}
+	}
+
+	db.prepare(`
+		UPDATE agents
+		SET phone = NULL, twilio_phone_sid = NULL, updated_at = datetime('now')
+		WHERE id = ?
+	`).run(agentId)
+
+	return true
 }
 
 /**
