@@ -1,0 +1,18 @@
+x-account > * {
+	max-width: 768px;
+}
+
+x-account .card {
+	padding: 1rem;
+	border: 1px solid var(--input-border);
+	border-radius: var(--button-border-radius);
+	background-color: var(--bg-2);
+}
+
+x-account #identities-list > *,
+x-account #sessions #index > * {
+	padding: 1rem;
+	align-items: center;
+	border: 1px solid var(--input-border);
+	border-radius: var(--button-border-radius);
+}

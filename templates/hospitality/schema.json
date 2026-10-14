@@ -1,0 +1,40 @@
+{
+	"intent": {
+		"type": "string",
+		"role": "category",
+		"description": "Primary reason for the call.",
+		"options": [
+			{ "value": "stay", "label": "Lodging / Stay", "color": "#2da44e" },
+			{ "value": "dine", "label": "Dining / Restaurant", "color": "#e8940a" },
+			{ "value": "staff", "label": "Speak with Staff", "color": "#0969da" },
+			{ "value": "general", "label": "General Inquiry", "color": "#6e7781" }
+		]
+	},
+	"guest_name": {
+		"type": "string",
+		"description": "The guest's name.",
+		"detail_layout": true
+	},
+	"guest_phone": {
+		"type": "string",
+		"description": "The best callback number for the guest.",
+		"detail_layout": true
+	},
+	"dates": {
+		"type": "string",
+		"description": "Requested dates for stay or reservation time for dining. Format dates as MM/DD/YYYY.",
+		"detail_layout": true
+	},
+	"party_size": {
+		"type": "string",
+		"description": "Number of guests for lodging or dining.",
+		"detail_layout": true
+	},
+	"summary": {
+		"type": "string",
+		"description": "A concise summary of the guest's request and any special needs.",
+		"detail_layout": "full",
+		"index_position": 1,
+		"fallback": "{{first_message}}"
+	}
+}

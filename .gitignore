@@ -1,0 +1,11 @@
+.*.swp
+.env
+.env.*
+!.env.example
+node_modules/
+.DS_Store
+data.db
+CLAUDE.md
+tmp
+data/
+

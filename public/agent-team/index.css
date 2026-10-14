@@ -1,0 +1,44 @@
+x-agent-team .index-row {
+	padding: 1rem;
+	border: 1px solid var(--border);
+	border-radius: var(--button-border-radius);
+	background-color: var(--input-bg);
+	column-gap: 2rem;
+}
+
+x-agent-team #index #meta.is-leftmost {
+	margin-right: auto;
+}
+
+x-agent-team #index #meta {
+	flex-grow: 1;
+	flex-basis: 100%;
+	align-items: flex-start;
+}
+
+x-agent-team #index #header {
+	align-self: normal;
+}
+
+x-agent-team #index #name {
+	flex-grow: 1;
+}
+
+@media (min-width:768px) {
+	x-agent-team #index #name {
+		flex-grow: 0;
+		margin-right: 0.5rem;
+	}
+
+	x-agent-team #index #meta {
+		flex-basis: unset;
+	}
+
+	x-agent-team #index #on-call-badge {
+		order: 1;
+	}
+
+	x-agent-team #index #description {
+		max-width: 250px;
+	}
+}

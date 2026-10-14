@@ -1,0 +1,20 @@
+x-interaction-meta {
+	display: block;
+}
+
+x-interaction-meta #left {
+	margin-right: auto;
+	min-height: 1.6rem;
+}
+
+x-interaction-meta #right > * {
+	white-space: pre;
+}
+
+x-interaction-meta .category.editable {
+	cursor: pointer;
+}
+
+x-interaction-meta .category.editable:hover {
+	text-decoration: underline;
+}

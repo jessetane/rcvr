@@ -1,0 +1,58 @@
+{
+	"check_restaurant_availability": {
+		"description": "Check if a table is available at the restaurant for a given date, time, and party size.",
+		"parameters": {
+			"type": "object",
+			"properties": {
+				"date": {
+					"type": "string",
+					"description": "The date for the reservation (YYYY-MM-DD)."
+				},
+				"time": {
+					"type": "string",
+					"description": "The requested time for the reservation."
+				},
+				"party_size": {
+					"type": "integer",
+					"description": "The number of people in the party."
+				}
+			},
+			"required": [
+				"date",
+				"time",
+				"party_size"
+			]
+		},
+		"code": "const available = args.party_size <= 6;\nreturn {\n\tavailable,\n\tmessage: available ? `Table for ${args.party_size} on ${args.date} at ${args.time} is available.` : `Sorry, no availability for ${args.party_size} at the restaurant.`,\n\treservation_id: available ? Math.random().toString(36).substring(7).toUpperCase() : null\n};"
+	},
+	"check_hotel_availability": {
+		"description": "Check room availability and rates for specific dates and room types.",
+		"parameters": {
+			"type": "object",
+			"properties": {
+				"check_in": {
+					"type": "string",
+					"description": "Check-in date (YYYY-MM-DD)."
+				},
+				"check_out": {
+					"type": "string",
+					"description": "Check-out date (YYYY-MM-DD)."
+				},
+				"room_type": {
+					"type": "string",
+					"description": "Type of room (e.g., King, Double, Suite).",
+					"enum": [
+						"King",
+						"Double",
+						"Suite"
+					]
+				}
+			},
+			"required": [
+				"check_in",
+				"check_out"
+			]
+		},
+		"code": "const rates = {\n\t'King': '$299',\n\t'Double': '$249',\n\t'Suite': '$549'\n};\nconst roomType = args.room_type || 'King';\nreturn {\n\tavailable: true,\n\troom_type: roomType,\n\tnightly_rate: rates[roomType] || '$275',\n\trooms_remaining: Math.floor(Math.random() * 5) + 1,\n\tpolicies: 'Free cancellation up to 24 hours before check-in.'\n};"
+	}
+}

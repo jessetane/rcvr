@@ -1,0 +1,220 @@
+x-modal#interactions-index-detail #outer {
+	max-width: 768px;
+}
+
+x-interaction-detail {
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+}
+
+x-interaction-detail .detail-header {
+	margin-bottom: 1rem;
+}
+
+x-interaction-detail .detail-row {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	flex-grow: 1;
+}
+
+x-interaction-detail #dynamic-rows .detail-row.full {
+	flex-basis: 100%;
+}
+
+x-interaction-detail #dynamic-rows .detail-row {
+	min-width: 100px;
+}
+
+x-interaction-detail .value.editable {
+	cursor: pointer;
+	transition: background 0.1s;
+	padding: 0.125rem 0.25rem;
+	margin: -0.125rem -0.25rem;
+	border-radius: 4px;
+}
+
+x-interaction-detail .value.editable:hover {
+	background: light-dark(rgba(0,0,0,0.05), rgba(255,255,255,0.05));
+}
+
+x-interaction-detail #transcript-wrapper {
+	width: 100%;
+	max-width: 480px;
+	align-self: center;
+}
+
+x-interaction-detail #transcript-wrapper #header {
+	margin-bottom: -0.5rem;
+}
+
+x-interaction-detail .transcript-section {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+}
+
+@container (min-width:768px) {
+	x-interaction-detail #transcript-wrapper {
+		margin-top: 2rem;
+	}
+	x-modal x-interaction-detail #transcript-wrapper {
+		margin-bottom: 2rem;
+	}
+}
+
+x-interaction-detail .message {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	max-width: 87%;
+}
+
+x-interaction-detail .timestamp {
+	align-self: center;
+	margin: 0.75rem 0 0.25rem;
+	font-size: 0.7rem;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: light-dark(#999, #777);
+	user-select: none;
+}
+
+x-interaction-detail .message.tool-cluster {
+	flex-direction: row;
+	align-self: flex-start;
+	max-width: 100%;
+}
+
+x-interaction-detail .tool.pill {
+	display: inline-flex;
+	flex-direction: column;
+	background: light-dark(#f0f0f0, #2a2a2a);
+	color: light-dark(#222, #ddd);
+	border: 1px dashed light-dark(#ccc, #555);
+	font-size: 0.68rem;
+	font-family: monospace;
+	padding: 0.25rem 0.5rem;
+	border-radius: 12px;
+	flex: 0 1 auto;
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
+x-interaction-detail .tool.pill .pill-header {
+	gap: 0.35rem;
+}
+
+x-interaction-detail .tool.pill.has-result .content {
+	cursor: pointer;
+	user-select: none;
+}
+
+x-interaction-detail .tool.pill.has-result .content::after {
+	content: ' ▾';
+	font-size: 0.75rem;
+	opacity: 0.7;
+}
+
+x-interaction-detail .tool.pill .tool-batch-badge {
+	font-size: 0.65rem;
+	opacity: 0.65;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	padding: 0.05rem 0.3rem;
+	border-radius: 4px;
+	background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
+}
+
+x-interaction-detail .tool.pill.is-expanded {
+	flex-basis: 100%;
+	width: 100%;
+}
+
+x-interaction-detail .tool.pill.is-expanded .content::after {
+	content: ' ▴';
+}
+
+x-interaction-detail .tool.pill .tool-result {
+	font-size: 0.75rem;
+	font-family: monospace;
+	margin: 0.5rem 0 0;
+	padding: 0.5rem 0 0;
+	border-top: 1px dashed light-dark(#ccc, #555);
+	white-space: pre-wrap;
+	word-break: break-word;
+	background: transparent;
+	color: light-dark(#444, #ccc);
+	border-left: none;
+	border-right: none;
+	border-bottom: none;
+	border-radius: 0;
+	max-height: none;
+	overflow: visible;
+	user-select: text;
+	cursor: text;
+}
+
+x-interaction-detail .message.user {
+	margin-left: auto;
+	align-items: flex-end;
+}
+
+x-interaction-detail .role {
+	font-size: 0.7rem;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: light-dark(#999, #777);
+}
+
+x-interaction-detail .role.user { color: light-dark(#555, #aaa); }
+
+x-interaction-detail .role.agent { color: #888; }
+
+x-interaction-detail .bubble {
+	font-size: 0.9rem;
+	line-height: 1.5;
+	display: inline-block;
+	padding: 0.5rem 0.75rem;
+	border-radius: 12px;
+	word-wrap: anywhere;
+}
+
+x-interaction-detail .message.agent .bubble {
+	background: light-dark(#f0f0f0, #2a2a2a);
+	color: light-dark(#222, #ddd);
+	align-self: flex-start;
+}
+
+x-interaction-detail .message.user .bubble {
+	background: light-dark(#ddeeff, #1a2e42);
+	color: light-dark(#1a3a5c, #a8c8e8);
+	align-self: flex-end;
+}
+
+x-interaction-detail .message.user.is-sms .bubble {
+	border: 1px solid light-dark(#bfdbfe, #2563eb40);
+}
+
+x-interaction-detail x-interaction-meta {
+	color: light-dark(inherit, #aaa);
+}
+
+x-interaction-detail .media-link {
+	display: block;
+	margin-top: 0.25rem;
+	margin-bottom: 0.5rem;
+}
+
+x-interaction-detail .media-img {
+	width: 100%;
+	height: auto;
+	display: block;
+	cursor: pointer;
+	transition: opacity 0.15s;
+}
+
+x-interaction-detail .media-img:hover {
+	opacity: 0.9;
+}

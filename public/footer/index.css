@@ -1,0 +1,39 @@
+x-footer {
+	display: block;
+	width: 100%;
+	font-size: 0.9rem;
+}
+
+x-footer #outer {
+	max-width: 960px;
+	padding: 1.5rem;
+	padding-top: 0;
+	margin-left: auto;
+	margin-right: auto;
+}
+
+x-footer #inner {
+	border-top: 1px solid var(--border);
+	padding: 1rem;
+}
+
+@media (min-width:768px) {
+	x-footer #inner {
+		padding: 2rem;
+		padding-top: 1.5rem;
+	}
+}
+
+x-footer a {
+	text-decoration: none;
+	color: var(--text-2);
+}
+
+x-footer a:hover {
+	color: var(--text);
+}
+
+x-footer #left a {
+	font-weight: 600;
+	color: var(--text);
+}

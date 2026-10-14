@@ -1,0 +1,891 @@
+import fs from 'fs'
+import db from '../db.js'
+import { notifyChange } from '../events.js'
+import { getAppName, getAppDescription } from '../util.js'
+import { fetchMcpTools, discoverOAuth } from '../mcp/client.js'
+import * as auth from './auth.js'
+import * as agents from './agents.js'
+import * as interactions from './interactions.js'
+import * as notes from './notes.js'
+import * as mcp from './mcp.js'
+import * as voice from './voice.js'
+import * as sms from './sms.js'
+
+export {
+	ROLE_CAPABILITIES,
+	userHasCapability,
+	getAgentCapabilities,
+	checkCapability,
+	routes,
+	dispatchApiRequest,
+	getApiSpec
+}
+
+const packageJson = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const version = packageJson.version || '1.0.0'
+
+const ROLE_CAPABILITIES = {
+	admin: ['*'],
+	developer: [
+		'agent:*',
+		'members:read',
+		'notes:*',
+		'interactions:read',
+		'mcp:*',
+		'voice:read'
+	],
+	staff: [
+		'agent:read',
+		'members:read',
+		'notes:*',
+		'interactions:read',
+		'interactions:write',
+		'mcp:read',
+		'voice:read'
+	]
+}
+
+function userHasCapability (userCapabilities, requiredCapability) {
+	if (!userCapabilities || !userCapabilities.length) return false
+	return userCapabilities.some(cap => {
+		if (cap === '*' || cap === requiredCapability) return true
+		if (cap.endsWith(':*')) {
+			const prefix = cap.slice(0, -1)
+			return requiredCapability.startsWith(prefix)
+		}
+		return false
+	})
+}
+
+function getAgentCapabilities (userId, agentId) {
+	if (!userId || !agentId) return []
+	const membership = db.prepare('SELECT role FROM agent_team WHERE agent_id = ? AND user_id = ?').get(agentId, userId)
+	if (!membership) return []
+	return ROLE_CAPABILITIES[membership.role] || []
+}
+
+function checkCapability ({ userId, agentId, capability, targetUserId, session }) {
+	if (!capability || capability === 'public') return true
+	if (!userId) {
+		const err = new Error('unauthorized')
+		err.status = 401
+		throw err
+	}
+	if (session?.is_mcp || session?.type === 'bearer') {
+		if (capability.startsWith('account:') || capability.startsWith('sessions:')) {
+			const err = new Error('forbidden: bearer tokens cannot manage account or sessions')
+			err.status = 403
+			throw err
+		}
+	}
+	if (capability === 'user' || capability === 'agent:list' || capability === 'voice:read' || capability.startsWith('sessions:') || capability.startsWith('account:')) {
+		return true
+	}
+	if (agentId) {
+		const userCaps = getAgentCapabilities(userId, agentId)
+		if (userHasCapability(userCaps, capability)) {
+			return true
+		}
+		if (capability === 'members:write' && targetUserId && targetUserId === userId) {
+			if (userHasCapability(userCaps, 'members:read')) {
+				return true
+			}
+		}
+		const err = new Error(`forbidden: missing capability "${capability}"`)
+		err.status = 403
+		throw err
+	}
+	const err = new Error('forbidden')
+	err.status = 403
+	throw err
+}
+
+function parseCookies (cookieHeader = '') {
+	const cookies = {}
+	if (!cookieHeader) return cookies
+	cookieHeader.split(';').forEach(c => {
+		const [k, ...v] = c.trim().split('=')
+		if (k) cookies[k] = decodeURIComponent(v.join('='))
+	})
+	return cookies
+}
+
+const routes = [
+	{
+		method: 'GET',
+		path: '/api/version',
+		capability: 'public',
+		summary: 'Get system version',
+		description: 'Returns the current running version string of the server.',
+		handler: async () => version
+	},
+	{
+		method: 'GET',
+		path: '/api/spec',
+		capability: 'public',
+		summary: 'Get OpenAPI API Specification',
+		description: 'Returns the full OpenAPI 3.0 specification for the REST API.',
+		handler: async () => getApiSpec()
+	},
+	{
+		method: 'POST',
+		path: '/api/auth',
+		capability: 'public',
+		summary: 'Initiate authentication challenge',
+		description: 'Initiates a login challenge by sending a verification code or magic link to an email address or phone number.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					identifier: { type: 'string', description: 'Email address or E.164 phone number' },
+					identity: { type: 'string', description: 'Identity ID or identifier for factor selection' },
+					identity_id: { type: 'string', description: 'Identity ID for factor selection' },
+					phone: { type: 'string', description: 'Phone number (alternative to identifier)' },
+					email: { type: 'string', description: 'Email address (alternative to identifier)' },
+					channel: { type: 'string', enum: ['sms', 'call'], description: 'Verification channel for phone numbers (sms or call)' },
+					session_id: { type: 'string', description: 'Optional existing challenge session ID' },
+					return_to: { type: 'string', description: 'Optional destination URL path after verification' },
+					remember: { type: 'boolean', description: 'Whether to keep session active' }
+				}
+			}
+		},
+		handler: async ({ body, req, headers }) => {
+			const identifier = body.identifier || body.phone || body.email || null
+			const identity = body.identity || body.identity_id || null
+			const ua = req?.headers?.['user-agent'] || headers?.['user-agent']
+			const ip = req?.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || headers?.['x-forwarded-for']?.split(',')[0]?.trim() || req?.socket?.remoteAddress || null
+			const result = await auth.createChallenge({
+				identifier,
+				identity,
+				userAgent: ua,
+				ip,
+				returnTo: body.return_to,
+				remember: body.remember,
+				session_id: body.session_id,
+				channel: body.channel || 'sms'
+			})
+			return {
+				ok: true,
+				isEmail: result.isEmail,
+				provider: result.provider,
+				identifier: result.identifier,
+				session_id: result.session_id
+			}
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/auth',
+		capability: 'public',
+		summary: 'Inspect authentication challenge status',
+		description: 'Returns the active challenge or session state.',
+		parameters: {
+			query: {
+				session_id: { type: 'string', description: 'Session or challenge ID' }
+			}
+		},
+		handler: async ({ session, req, res, query, headers }) => {
+			const cookies = parseCookies(req?.headers?.cookie || headers?.cookie || '')
+			const callerSessionId = session?.id || cookies.session_id || null
+			const target = query?.session_id || query?.token || callerSessionId
+			const status = auth.getAuthStatus(target, { isCookieSession: Boolean(callerSessionId && callerSessionId === target) })
+			if (res && status.authenticated && status.complete && status.setCookie && status.session_id) {
+				res.setHeader('Set-Cookie', `session_id=${status.session_id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 60 * 60}`)
+			}
+			delete status.setCookie
+			return status
+		}
+	},
+	{
+		method: 'PATCH',
+		path: '/api/auth',
+		capability: 'public',
+		summary: 'Answer or advance authentication challenge',
+		description: 'Advances the active challenge by verifying a code or token, or selecting an identity factor.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					code: { type: 'string', description: '6-digit verification code' },
+					token: { type: 'string', description: 'Magic link token' },
+					session_id: { type: 'string', description: 'Challenge session ID' },
+					identity: { type: 'string', description: 'Identity ID or identifier to send or resend factor OTP' },
+					identity_id: { type: 'string', description: 'Alternative to identity' },
+					resend: { type: 'boolean', description: 'Whether to resend code to active factor' },
+					channel: { type: 'string', enum: ['sms', 'call'], description: 'Verification channel' },
+					return_to: { type: 'string', description: 'Optional return URL' },
+					remember: { type: 'boolean', description: 'Whether to keep session active' }
+				}
+			}
+		},
+		handler: async ({ body, session, req, res, headers }) => {
+			const cookies = parseCookies(req?.headers?.cookie || headers?.cookie || '')
+			const callerSessionId = session?.id || cookies.session_id || null
+			const ua = req?.headers?.['user-agent'] || headers?.['user-agent']
+			const ip = req?.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || headers?.['x-forwarded-for']?.split(',')[0]?.trim() || req?.socket?.remoteAddress || null
+			const isMagicTokenApproval = Boolean(body.token && !body.code && !body.identity && !body.identity_id && !body.resend)
+			const targetSessionId = body.session_id || callerSessionId
+			const result = await auth.answerChallenge(targetSessionId || body, body, ua, ip)
+			if (result.complete && res && !isMagicTokenApproval) {
+				if (result.session?.id) {
+					res.setHeader('Set-Cookie', `session_id=${result.session.id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 60 * 60}`)
+				} else if (result.consent_token) {
+					res.setHeader('Set-Cookie', 'session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+				}
+			}
+			return result
+		}
+	},
+	{
+		method: 'DELETE',
+		path: '/api/auth',
+		capability: 'public',
+		summary: 'Cancel authentication challenge',
+		description: 'Cancels the active login or merge challenge without destroying an authenticated session.',
+		parameters: {
+			query: {
+				session_id: { type: 'string', description: 'Optional challenge session ID' }
+			}
+		},
+		handler: async ({ session, userId, req, query, body, headers }) => {
+			const cookies = parseCookies(req?.headers?.cookie || headers?.cookie || '')
+			const targetId = query?.session_id || body?.session_id || cookies.session_id || null
+			return auth.cancelChallenge(targetId, userId || session?.user_id || null)
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/account',
+		capability: 'account:read',
+		summary: 'Get current user account and sessions',
+		description: 'Retrieves profile information, linked identities, security settings, and active sessions for the authenticated user.',
+		handler: async ({ userId, session }) => auth.getAccount(userId, session?.id)
+	},
+	{
+		method: 'PATCH',
+		path: '/api/account/security',
+		capability: 'account:write',
+		summary: 'Update security settings and display name',
+		description: 'Updates required authentication factors (MFA) or user display name.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					required_factors: { type: 'integer', description: 'Number of verified factors required for authentication (>= 1)' },
+					display_name: { type: 'string', description: 'User display name' }
+				}
+			}
+		},
+		handler: async ({ userId, body }) => auth.updateSecuritySettings(userId, body)
+	},
+	{
+		method: 'GET',
+		path: '/api/account/identities',
+		capability: 'account:read',
+		summary: 'List linked authentication identities',
+		description: 'Lists all verified authentication identities (email, phone, oauth) linked to this account.',
+		handler: async ({ userId }) => auth.listIdentities(userId)
+	},
+	{
+		method: 'POST',
+		path: '/api/account/identities/request',
+		capability: 'account:write',
+		summary: 'Request linking an identity',
+		description: 'Initiates linking a new phone number or email address to the current user account by sending a challenge.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['provider', 'identifier'],
+				properties: {
+					provider: { type: 'string', enum: ['email', 'phone'], description: 'Identity provider type' },
+					identifier: { type: 'string', description: 'Email address or phone number to link' },
+					channel: { type: 'string', enum: ['sms', 'call'], description: 'Verification channel for phone numbers (sms or call)' },
+					return_to: { type: 'string', description: 'Optional return URL' }
+				}
+			}
+		},
+		handler: async ({ userId, body, req }) => {
+			const ua = req?.headers?.['user-agent']
+			const ip = req?.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || req?.socket?.remoteAddress || null
+			return auth.requestIdentityLink(userId, {
+				provider: body.provider,
+				identifier: body.identifier,
+				channel: body.channel || 'sms',
+				userAgent: ua,
+				ip,
+				returnTo: body.return_to
+			})
+		}
+	},
+	{
+		method: 'POST',
+		path: '/api/account/identities/verify',
+		capability: 'account:write',
+		summary: 'Verify and link an identity',
+		description: 'Completes identity linking with the verification code. Merges accounts if the identity belongs to another user.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['provider', 'identifier'],
+				properties: {
+					provider: { type: 'string', enum: ['email', 'phone'] },
+					identifier: { type: 'string', description: 'Email address or phone number' },
+					code: { type: 'string', description: '6-digit verification code' }
+				}
+			}
+		},
+		handler: async ({ userId, body, session, req }) => {
+			const cookies = req ? parseCookies(req.headers?.cookie) : {}
+			const targetSessionId = session?.id || cookies.session_id || null
+			return auth.verifyIdentityLink(userId, body, targetSessionId)
+		}
+	},
+	{
+		method: 'DELETE',
+		path: '/api/account/identities/:identityId',
+		capability: 'account:write',
+		summary: 'Unlink an identity',
+		description: 'Removes an authentication identity from the account.',
+		handler: async ({ userId, params }) => auth.unlinkIdentity(userId, params.identityId)
+	},
+	{
+		method: 'PATCH',
+		path: '/api/account/identities/:identityId',
+		capability: 'account:write',
+		summary: 'Update identity preferences',
+		description: 'Updates is_contact and is_profile flags for a linked identity.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					is_contact: { type: 'boolean', description: 'Whether this identity receives outbound communications for its provider' },
+					is_profile: { type: 'boolean', description: 'Whether this identity is used as the primary display handle' }
+				}
+			}
+		},
+		handler: async ({ userId, params, body }) => auth.updateIdentity(userId, params.identityId, body)
+	},
+	{
+		method: 'GET',
+		path: '/api/sessions',
+		capability: 'sessions:read',
+		summary: 'List active sessions',
+		description: 'Returns all active login sessions and device information for the authenticated user.',
+		handler: async ({ userId, session }) => auth.listSessions(userId, session?.id)
+	},
+	{
+		method: 'DELETE',
+		path: '/api/sessions/current',
+		capability: 'public',
+		summary: 'Log out current session',
+		description: 'Revokes and destroys the active session for the authenticated user.',
+		handler: async ({ session, req, res }) => {
+			const cookies = req ? parseCookies(req.headers?.cookie) : {}
+			const targetSessionId = session?.id || cookies.session_id
+			if (targetSessionId) {
+				auth.logout(targetSessionId)
+			}
+			if (res) {
+				res.setHeader('Set-Cookie', 'session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+			}
+			return { ok: true }
+		}
+	},
+	{
+		method: 'DELETE',
+		path: '/api/sessions/:sessionId',
+		capability: 'sessions:write',
+		summary: 'Revoke specific session',
+		description: 'Revokes and deletes a specific session by ID.',
+		handler: async ({ params, userId, session, res }) => {
+			auth.deleteSession(params.sessionId, userId, session?.id)
+			if (res && (session?.id === params.sessionId || params.sessionId === 'current')) {
+				res.setHeader('Set-Cookie', 'session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+			}
+			return { ok: true }
+		}
+	},
+	{
+		method: 'DELETE',
+		path: '/api/sessions',
+		capability: 'sessions:write',
+		summary: 'Revoke other active sessions',
+		description: 'Revokes all active sessions for the current user except the current active session.',
+		handler: async ({ userId, session }) => {
+			auth.deleteOtherSessions(userId, session?.id)
+			return { ok: true }
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/agents',
+		capability: 'agent:list',
+		summary: 'List agents',
+		description: 'Returns all agents that the authenticated user belongs to.',
+		handler: async ({ userId }) => agents.list(userId)
+	},
+	{
+		method: 'GET',
+		path: '/api/agents/:agentId',
+		capability: 'agent:read',
+		summary: 'Get agent details',
+		description: 'Retrieves configuration, voice settings, and metadata for a specific agent.',
+		handler: async ({ params }) => {
+			const agent = agents.get(params.agentId)
+			if (!agent) {
+				const err = new Error('agent not found')
+				err.status = 404
+				throw err
+			}
+			return agent
+		}
+	},
+	{
+		method: 'POST',
+		path: '/api/agents/:agentId',
+		capability: 'agent:write',
+		summary: 'Update agent details',
+		description: 'Updates agent configuration (prompt, name, phone, voice provider, tools, routing).',
+		parameters: {
+			body: { type: 'object', description: 'Agent fields to update' }
+		},
+		handler: async ({ params, body, userId }) => {
+			await agents.update(params.agentId, body, userId)
+			return { ok: true }
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/agents/:agentId/members',
+		capability: 'members:read',
+		summary: 'List agent team members',
+		description: 'Returns all users and roles assigned to an agent.',
+		handler: async ({ params }) => agents.listMembers(params.agentId)
+	},
+	{
+		method: 'POST',
+		path: '/api/agents/:agentId/members',
+		capability: 'members:write',
+		summary: 'Add agent team member',
+		description: 'Invites or adds a user to the agent team with role admin, staff, or developer.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['identifier'],
+				properties: {
+					identifier: { type: 'string', description: 'User phone or email' },
+					role: { type: 'string', enum: ['admin', 'staff', 'developer'], default: 'staff' }
+				}
+			}
+		},
+		handler: async ({ params, body, userId }) => {
+			agents.addMember(params.agentId, body, userId)
+			return { ok: true }
+		}
+	},
+	{
+		method: 'PUT',
+		path: '/api/agents/:agentId/members/:userId',
+		capability: 'members:write',
+		summary: 'Update member',
+		description: 'Updates the role and configuration of a team member on an agent.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					role: { type: 'string', enum: ['admin', 'staff', 'developer'] },
+					display_name: { type: 'string', description: 'Display name' },
+					email: { type: 'string', description: 'Alert email' },
+					phone: { type: 'string', description: 'Call transfer phone number' },
+					on_call: { type: 'boolean', description: 'Whether the member is on call' },
+					description: { type: 'string', description: 'Role or job functions' }
+				}
+			}
+		},
+		handler: async ({ params, body, userId }) => {
+			await agents.updateMember(params.agentId, params.userId, body, userId)
+			return { ok: true }
+		}
+	},
+	{
+		method: 'DELETE',
+		path: '/api/agents/:agentId/members/:userId',
+		capability: 'members:write',
+		summary: 'Remove member from agent',
+		description: 'Removes a team member from an agent.',
+		handler: async ({ params, userId }) => {
+			agents.removeMember(params.agentId, params.userId, userId)
+			return { ok: true }
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/agents/:agentId/notes',
+		capability: 'notes:read',
+		summary: 'List active agent notes',
+		description: 'Returns dynamic instructions and active context notes for the agent.',
+		handler: async ({ params }) => notes.list(params.agentId)
+	},
+	{
+		method: 'POST',
+		path: '/api/agents/:agentId/notes',
+		capability: 'notes:write',
+		summary: 'Create an agent note',
+		description: 'Adds a dynamic note or temporary instruction for an agent.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['content'],
+				properties: {
+					content: { type: 'string', description: 'Note content or instruction text' },
+					expires_at: { type: 'string', description: 'Optional ISO timestamp when note expires' }
+				}
+			}
+		},
+		handler: async ({ params, body, userId }) => notes.create(params.agentId, body, userId)
+	},
+	{
+		method: 'DELETE',
+		path: '/api/agents/:agentId/notes/:noteId',
+		capability: 'notes:write',
+		summary: 'Delete an agent note',
+		description: 'Removes an active note from an agent.',
+		handler: async ({ params, userId }) => {
+			await notes.remove(params.agentId, params.noteId, userId)
+			return { ok: true }
+		}
+	},
+	{
+		method: 'PATCH',
+		path: '/api/agents/:agentId/notes/:noteId',
+		capability: 'notes:write',
+		summary: 'Update an agent note',
+		description: 'Updates note content or expiration.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					content: { type: 'string' },
+					expires_at: { type: 'string' }
+				}
+			}
+		},
+		handler: async ({ params, body, userId }) => notes.update(params.agentId, params.noteId, body, userId)
+	},
+	{
+		method: 'PUT',
+		path: '/api/agents/:agentId/notes/:noteId',
+		capability: 'notes:write',
+		summary: 'Replace an agent note',
+		description: 'Updates or replaces note content and expiration.',
+		handler: async ({ params, body, userId }) => notes.update(params.agentId, params.noteId, body, userId)
+	},
+	{
+		method: 'GET',
+		path: '/api/agents/:agentId/mcp-servers',
+		capability: 'mcp:read',
+		summary: 'List connected MCP servers',
+		description: 'Lists all third-party Model Context Protocol tool servers connected to this agent.',
+		handler: async ({ params }) => {
+			const servers = mcp.listServers(params.agentId)
+			return servers.map(({ token, ...server }) => ({
+				...server,
+				has_token: !!token
+			}))
+		}
+	},
+	{
+		method: 'POST',
+		path: '/api/agents/:agentId/mcp-servers/discover',
+		capability: 'mcp:read',
+		summary: 'Discover MCP OAuth metadata',
+		description: 'Probes .well-known oauth endpoints for a given MCP server URL.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['url'],
+				properties: {
+					url: { type: 'string', description: 'MCP server URL' }
+				}
+			}
+		},
+		handler: async ({ body }) => {
+			if (!body.url) {
+				const err = new Error('url required')
+				err.status = 400
+				throw err
+			}
+			const oauthInfo = await discoverOAuth(body.url)
+			return oauthInfo || { hasOAuth: false }
+		}
+	},
+	{
+		method: 'POST',
+		path: '/api/agents/:agentId/mcp-servers',
+		capability: 'mcp:write',
+		summary: 'Connect an MCP server',
+		description: 'Attaches an external MCP tool server to the agent and synchronizes tool definitions with the voice provider.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['url'],
+				properties: {
+					url: { type: 'string', description: 'MCP server endpoint URL' },
+					token: { type: 'string', description: 'Optional Bearer token' },
+					name: { type: 'string', description: 'Optional display name' }
+				}
+			}
+		},
+		handler: async ({ params, body }) => {
+			const { url: mcpUrl, token, name } = body
+			if (!mcpUrl) {
+				const err = new Error('url required')
+				err.status = 400
+				throw err
+			}
+			await fetchMcpTools(mcpUrl, token)
+			const serverEntry = mcp.addServer(params.agentId, { url: mcpUrl, token, name })
+			await agents.syncVoiceTools(params.agentId)
+			return { ok: true, server: serverEntry }
+		}
+	},
+	{
+		method: 'DELETE',
+		path: '/api/agents/:agentId/mcp-servers/:serverId',
+		capability: 'mcp:write',
+		summary: 'Disconnect an MCP server',
+		description: 'Removes an MCP server from the agent and updates voice provider tool bindings.',
+		handler: async ({ params }) => {
+			mcp.removeServer(params.agentId, params.serverId)
+			await agents.syncVoiceTools(params.agentId)
+			return { ok: true }
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/voice/providers/:provider',
+		capability: 'voice:read',
+		summary: 'Get voice provider metadata',
+		description: 'Lists available voices and schema for a voice provider (e.g. elevenlabs, retell).',
+		handler: async ({ params }) => voice.getProviderMetadata(params.provider)
+	},
+	{
+		method: 'GET',
+		path: '/api/agents/:agentId/interactions',
+		capability: 'interactions:read',
+		summary: 'List agent interactions',
+		description: 'Retrieves chronological call and SMS interactions for the agent.',
+		parameters: {
+			query: {
+				limit: { type: 'integer', default: 100 },
+				offset: { type: 'integer', default: 0 }
+			}
+		},
+		handler: async ({ params, query }) => {
+			const limit = parseInt(query.limit) || 100
+			const offset = parseInt(query.offset) || 0
+			return interactions.list(params.agentId, { limit, offset })
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/agents/:agentId/interactions/search',
+		capability: 'interactions:read',
+		summary: 'Search interactions',
+		description: 'Performs full-text search across transcripts, caller notes, and extracted records.',
+		parameters: {
+			query: {
+				q: { type: 'string', description: 'Search term' },
+				query: { type: 'string', description: 'Search term alias' },
+				limit: { type: 'integer', default: 50 },
+				offset: { type: 'integer', default: 0 }
+			}
+		},
+		handler: async ({ params, query }) => {
+			const q = query.q || query.query || ''
+			const limit = parseInt(query.limit) || 50
+			const offset = parseInt(query.offset) || 0
+			return interactions.search(params.agentId, { query: q, limit, offset })
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/agents/:agentId/interactions/:interactionId',
+		capability: 'interactions:read',
+		summary: 'Get interaction details',
+		description: 'Retrieves full transcript messages, extracted fields, and tool calls for a single interaction.',
+		handler: async ({ params }) => {
+			const interaction = interactions.get(params.agentId, params.interactionId)
+			if (!interaction) {
+				const err = new Error('not found')
+				err.status = 404
+				throw err
+			}
+			return interaction
+		}
+	},
+	{
+		method: 'DELETE',
+		path: '/api/agents/:agentId/interactions/:interactionId',
+		capability: 'interactions:delete',
+		summary: 'Delete an interaction',
+		description: 'Permanently deletes an interaction and its transcript records.',
+		handler: async ({ params, userId }) => {
+			interactions.remove(params.agentId, params.interactionId, userId)
+			notifyChange({ agentId: params.agentId, interactionId: params.interactionId })
+			return { ok: true }
+		}
+	},
+	{
+		method: 'PATCH',
+		path: '/api/agents/:agentId/interactions/:interactionId',
+		capability: 'interactions:write',
+		summary: 'Update interaction fields',
+		description: 'Partially updates extracted data or metadata on an interaction.',
+		parameters: {
+			body: { type: 'object', description: 'Fields to update' }
+		},
+		handler: async ({ params, body, userId }) => {
+			interactions.update(params.agentId, params.interactionId, body, userId)
+			notifyChange({ agentId: params.agentId, interactionId: params.interactionId })
+			return { ok: true }
+		}
+	},
+	{
+		method: 'POST',
+		path: '/api/agents/:agentId/interactions/:interactionId/nudge',
+		capability: 'interactions:write',
+		summary: 'Nudge SMS interaction',
+		description: 'Triggers manual AI continuation / response generation on a pending SMS thread.',
+		handler: async ({ params }) => sms.nudge(params.agentId, params.interactionId)
+	}
+]
+
+const compiledRoutes = routes.map(route => {
+	const paramNames = []
+	const pattern = route.path.replace(/:([a-zA-Z0-9_]+)/g, (_, name) => {
+		paramNames.push(name)
+		return '([^/]+)'
+	})
+	const regex = new RegExp(`^${pattern}$`)
+	return {
+		...route,
+		regex,
+		paramNames
+	}
+})
+
+async function dispatchApiRequest ({ method = 'GET', url = '', body = {}, session = null, userId = null, headers = {}, req = null, res = null }) {
+	const parsedUrl = new URL(url.startsWith('/') ? url : `/${url}`, 'http://localhost')
+	const pathname = parsedUrl.pathname
+	const query = Object.fromEntries(parsedUrl.searchParams.entries())
+	const effectiveUserId = userId || session?.user_id || null
+	const normMethod = (method || 'GET').toUpperCase()
+
+	for (const route of compiledRoutes) {
+		if (route.method !== normMethod) continue
+		const match = route.regex.exec(pathname)
+		if (!match) continue
+
+		const params = {}
+		route.paramNames.forEach((name, idx) => {
+			params[name] = decodeURIComponent(match[idx + 1])
+		})
+
+		const agentId = params.agentId || null
+
+		checkCapability({
+			userId: effectiveUserId,
+			agentId,
+			capability: route.capability,
+			targetUserId: params.userId,
+			session
+		})
+
+		return await route.handler({
+			params,
+			query,
+			body,
+			session,
+			userId: effectiveUserId,
+			headers,
+			req,
+			res
+		})
+	}
+
+	const err = new Error(`Endpoint not found: ${normMethod} ${pathname}`)
+	err.status = 404
+	throw err
+}
+
+function getApiSpec () {
+	const paths = {}
+	for (const route of routes) {
+		const openApiPath = route.path.replace(/:([a-zA-Z0-9_]+)/g, '{$1}')
+		if (!paths[openApiPath]) {
+			paths[openApiPath] = {}
+		}
+		const pathParams = (route.path.match(/:([a-zA-Z0-9_]+)/g) || []).map(p => ({
+			name: p.slice(1),
+			in: 'path',
+			required: true,
+			schema: { type: 'string' }
+		}))
+		const queryParams = Object.entries(route.parameters?.query || {}).map(([name, schema]) => ({
+			name,
+			in: 'query',
+			required: schema.required || false,
+			schema
+		}))
+		const op = {
+			summary: route.summary || '',
+			description: route.description || '',
+			'x-required-capability': route.capability,
+			security: route.capability === 'public' ? [] : [{ SessionCookie: [] }, { BearerAuth: [] }],
+			parameters: [...pathParams, ...queryParams]
+		}
+		if (route.parameters?.body) {
+			op.requestBody = {
+				required: true,
+				content: {
+					'application/json': {
+						schema: route.parameters.body
+					}
+				}
+			}
+		}
+		op.responses = {
+			200: { description: 'Successful response' },
+			400: { description: 'Bad Request / Validation error' },
+			401: { description: 'Unauthorized' },
+			403: { description: 'Forbidden' },
+			404: { description: 'Not Found' }
+		}
+		paths[openApiPath][route.method.toLowerCase()] = op
+	}
+
+	const appName = getAppName()
+	return {
+		openapi: '3.0.0',
+		info: {
+			title: `${appName} API`,
+			version,
+			description: getAppDescription()
+		},
+		paths,
+		components: {
+			securitySchemes: {
+				SessionCookie: {
+					type: 'apiKey',
+					in: 'cookie',
+					name: 'session_id'
+				},
+				BearerAuth: {
+					type: 'http',
+					scheme: 'bearer'
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,36 @@
+#!/bin/bash
+
+# Source .env if it exists
+if [ -f .env ]; then
+  export $(grep -v '^#' .env | xargs)
+fi
+
+# Default to PORT env var, or 8080
+default_port=${PORT:-8080}
+port=${1:-$default_port}
+server=${TUNNEL_SERVER:-tunnel.example.com}
+tunnel_user=${TUNNEL_USER:-$USER}
+
+if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+  echo "Usage: tunnel [port]"
+  echo ""
+  echo "Environment variables:"
+  echo "  PORT           Local port to forward (default: $default_port)"
+  echo "  TUNNEL_SERVER  Server to connect to (default: tunnel.example.com)"
+  echo "  TUNNEL_USER    Username to use for SSH connection (default: \$USER)"
+  echo "                 If you are using the default dev server, this should"
+  echo "                 generally be just your first name (e.g., alice)."
+  exit 0
+fi
+
+echo "Connecting as: $tunnel_user@$server"
+echo "Forwarding:    $server:$port -> localhost:$port"
+echo "Note: If the connection fails, ensure your SSH username is correct."
+echo "      You can override it by running: TUNNEL_USER=firstname bin/tunnel"
+echo ""
+
+while true; do
+  ssh -nNT -R $port:localhost:$port $tunnel_user@$server -o ExitOnForwardFailure=yes
+  echo "Tunnel closed, reconnecting in 5 seconds..."
+  sleep 5
+done

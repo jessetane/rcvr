@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset=utf-8>
+		<meta name=viewport content=width=device-width,initial-scale=1,viewport-fit=cover>
+		<link rel=icon href=/favicon.svg type=image/svg+xml>
+		<link rel=apple-touch-icon>
+		<link rel=apple-touch-startup-image>
+		<link rel=stylesheet href=/index.css>
+		<title>{{APP_NAME}}</title>
+		<meta name=description content="{{APP_DESCRIPTION}}">
+		<meta name=company-name content="{{COMPANY_NAME}}">
+		<meta name=company-short-name content="{{COMPANY_SHORT_NAME}}">
+		<meta name=company-url content="{{COMPANY_URL}}">
+		<meta name=company-email content="{{COMPANY_EMAIL}}">
+		<link rel=mcp-server href=/mcp>
+		<link rel=oauth-protected-resource href=/.well-known/oauth-protected-resource>
+	</head>
+	<body>
+		<noscript>
+			<h1>{{APP_NAME}} MCP Server</h1>
+			<p>{{APP_DESCRIPTION}}</p>
+			<p>Endpoint: <code>{{APP_URL}}/mcp</code> (or <code>{{APP_URL}}/</code>)</p>
+			<p><strong>Authentication Required</strong>: MCP clients must authenticate with a Bearer token (<code>Authorization: Bearer &lt;TOKEN&gt;</code>).</p>
+			<p>Authorization options:</p>
+			<ul>
+				<li>Browser Authorization: Obtain a token directly at <a href="{{APP_URL}}/oauth/authorize?client_id=mcp_client&amp;response_type=code">{{APP_URL}}/oauth/authorize?client_id=mcp_client&amp;response_type=code</a></li>
+				<li>OAuth 2.0 PKCE: Supports loopback redirect URI (<code>http://127.0.0.1:&lt;port&gt;/callback</code>) with code challenge method <code>S256</code>. Authorization endpoint: <code>{{APP_URL}}/oauth/authorize</code>, Token endpoint: <code>{{APP_URL}}/oauth/token</code>.</li>
+			</ul>
+		</noscript>
+		<x-app></x-app>
+		<x-footer></x-footer>
+		<x-tray></x-tray>
+		<x-menu></x-menu>
+		<x-nav></x-nav>
+		<x-log></x-log>
+		<script type=importmap>
+			{
+				"imports": {
+					"hyperbind": "/web_modules/hyperbind/index.js",
+					"url-state": "/web_modules/url-state/index.js",
+					"rpc-engine": "/web_modules/rpc-engine/index.js"
+				}
+			}
+		</script>
+		<script type=module src=/index.js></script>
+	</body>
+</html>

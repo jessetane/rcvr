@@ -1,0 +1,54 @@
+.tray {
+	position: fixed;
+	right: 0;
+	top: 0;
+	bottom: 0;
+	width: 100%;
+	max-width: 480px;
+	background: var(--bg-glass);
+	backdrop-filter: blur(5px);
+	z-index: 600;
+	transform: translate3d(100%, 0, 0);
+	display: flex;
+	flex-direction: column;
+	container-type: size;
+}
+
+.tray.animate {
+	transition: transform 0.3s;
+}
+
+@media (min-width: 480px) {
+	.tray {
+		border-left: 1px solid var(--border);
+	}
+}
+
+.tray.show {
+	transform: translate3d(0, 0, 0);
+}
+
+.tray #outer {
+	overflow-y: auto;
+	height: 100%;
+}
+
+.tray #inner {
+	padding: 1.5rem;
+	padding-top: 3rem;
+}
+
+.tray #close {
+  position: absolute;
+  top: 0rem;
+  right: 0rem;
+  cursor: pointer;
+  padding: 1rem;
+	padding-right: 1.5rem;
+	line-height: 1rem;
+	font-size: 1rem;
+}
+
+.tray #close:hover {
+	opacity: 1;
+}

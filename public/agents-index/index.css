@@ -1,0 +1,13 @@
+x-agents-index #index {
+	margin-top: 1rem;
+}
+
+x-agents-index #index > * {
+	justify-content: space-between;
+	text-align: left;
+}
+
+x-agents-index #index #right {
+	align-items: center;
+	text-align: center;
+}

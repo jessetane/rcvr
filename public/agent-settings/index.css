@@ -1,0 +1,39 @@
+x-agent-settings {
+	display: block;
+}
+
+x-agent-settings > * {
+	max-width: 640px;
+}
+
+x-agent-settings #title {
+	margin-bottom: 0.5rem;
+}
+
+x-agent-settings #mcp-servers #mcp-list > * {
+	padding: 0.75rem 1rem;
+	align-items: center;
+	border: 1px solid var(--input-border);
+	border-radius: var(--button-border-radius);
+}
+
+x-agent-settings #voice-settings-wrapper details {
+	border: 1px solid var(--input-border);
+	border-radius: var(--button-border-radius);
+	padding: 0.75rem 1rem;
+	background: var(--surface);
+}
+
+x-agent-settings #voice-settings-wrapper summary {
+	cursor: pointer;
+	user-select: none;
+}
+
+x-agent-settings .schema-item {
+	margin-bottom: 0.75rem;
+}
+
+x-agent-settings #voice_id {
+	flex: 1;
+	min-width: 0;
+}

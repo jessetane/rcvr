@@ -1,0 +1,7 @@
+{
+	"name": "Clinical Triage",
+	"description": "Standard after-hours triage for medical clinics.",
+	"first_message": "Gastroenterology, after-hours line. What's going on?",
+	"voice_provider": "elevenlabs",
+	"voice_agent_id": "cgS7D92Z47KkdtGgt8F3"
+}
