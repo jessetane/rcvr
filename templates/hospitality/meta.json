@@ -1,7 +1,0 @@
-{
-	"name": "Hospitality Receptionist",
-	"description": "General purpose receptionist for hotels, inns, and restaurants.",
-	"first_message": "Thank you for calling {{business_name}}. This is your virtual assistant—how can I help you today?",
-	"voice_provider": "elevenlabs",
-	"voice_agent_id": "cgS7D92Z47KkdtGgt8F3"
-}

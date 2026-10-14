@@ -1,0 +1,14 @@
+{
+	"name": "Property & Service Dispatch",
+	"description": "24/7 maintenance intake, emergency dispatch, and repair coordination for property managers and service trades.",
+	"category": "Property",
+	"first_message": "Dispatch for {{agent.name}}. Are you calling about a property emergency or a routine service request?",
+	"voice_provider": "retell",
+	"voice_settings": {
+		"retell": {
+			"responsiveness": 1.0,
+			"interruption_sensitivity": 1.0,
+			"enable_backchannel": false
+		}
+	}
+}

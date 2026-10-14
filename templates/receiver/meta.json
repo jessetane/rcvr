@@ -1,0 +1,14 @@
+{
+	"name": "General Receiver",
+	"description": "Smart voicemail, message taking, caller intent classification, and urgent staff routing.",
+	"category": "General",
+	"first_message": "Thanks for calling {{agent.name}}. How can I help you today?",
+	"voice_provider": "retell",
+	"voice_settings": {
+		"retell": {
+			"responsiveness": 1.0,
+			"interruption_sensitivity": 1.0,
+			"enable_backchannel": false
+		}
+	}
+}

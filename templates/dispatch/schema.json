@@ -1,0 +1,40 @@
+{
+	"priority": {
+		"type": "string",
+		"role": "category",
+		"description": "Urgency and dispatch priority level.",
+		"options": [
+			{ "value": "emergency", "label": "Emergency", "color": "#d73a49" },
+			{ "value": "urgent", "label": "Urgent", "color": "#e8940a" },
+			{ "value": "routine", "label": "Routine", "color": "#2da44e" }
+		]
+	},
+	"caller_name": {
+		"type": "string",
+		"description": "Resident, tenant, or property contact name.",
+		"detail_layout": true
+	},
+	"property_address": {
+		"type": "string",
+		"description": "Full property address and unit or apartment number.",
+		"detail_layout": true
+	},
+	"issue_type": {
+		"type": "string",
+		"description": "Short category or summary of the issue (e.g., plumbing, HVAC, electrical, lockout).",
+		"detail_layout": true
+	},
+	"termination": {
+		"type": "string",
+		"description": "How the call was routed or ended.",
+		"detail_layout": true,
+		"source": "termination_reason"
+	},
+	"summary": {
+		"type": "string",
+		"description": "Detailed description of the issue and dispatch actions taken.",
+		"detail_layout": "full",
+		"index_position": 1,
+		"fallback": "{{first_message}}"
+	}
+}

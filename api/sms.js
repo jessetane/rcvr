@@ -4,7 +4,7 @@ import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 import { GoogleGenerativeAI } from '@google/generative-ai'
 import db from '../db.js'
-import { parseDate, getAppName } from '../util.js'
+import { parseDate, getAppName, resolveTemplate } from '../util.js'
 import { summarizeInteraction, getFormattedRecentHistory, getActiveVoiceInteraction, insertMessage, getMessages, compileTranscript, isLatest } from './interactions.js'
 import { sendSms as twilioSendSms, bridgeCall, normalizePhone, fetchTwilioMedia } from '../phone.js'
 import { getTools, executeTool } from '../mcp/index.js'
@@ -340,6 +340,16 @@ function buildSmsSystemPrompt (agent, callerPhone = null, interactionId = null) 
 		.replaceAll('{{system__caller_id}}', resolvedCaller)
 		.replaceAll('{{caller_phone}}', resolvedCaller)
 		.replaceAll('{{caller_id}}', resolvedCaller)
+	const agentContext = {
+		agent: {
+			name: agent.name || 'this service',
+			description: agent.description || '',
+			phone: agent.phone || '',
+			emergency_phone: agent.emergency_phone || '',
+			timezone: agent.timezone || 'America/New_York'
+		}
+	}
+	basePrompt = resolveTemplate(basePrompt, agentContext)
 	if (basePrompt) sections.push(basePrompt)
 	sections.push(`## SMS Text Channel Guidelines
 - You are communicating with the user via SMS text messages.

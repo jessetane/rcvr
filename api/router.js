@@ -10,6 +10,7 @@ import * as notes from './notes.js'
 import * as mcp from './mcp.js'
 import * as voice from './voice.js'
 import * as sms from './sms.js'
+import * as templates from './templates.js'
 
 export {
 	ROLE_CAPABILITIES,
@@ -415,6 +416,59 @@ const routes = [
 			auth.deleteOtherSessions(userId, session?.id)
 			return { ok: true }
 		}
+	},
+	{
+		method: 'GET',
+		path: '/api/templates',
+		capability: 'public',
+		summary: 'List agent starter templates',
+		description: 'Returns all available pre-defined agent starter templates.',
+		handler: async () => templates.listTemplates()
+	},
+	{
+		method: 'GET',
+		path: '/api/templates/:templateId',
+		capability: 'public',
+		summary: 'Get agent starter template',
+		description: 'Retrieves full template metadata, prompt, voice settings, and extraction schema.',
+		parameters: {
+			path: {
+				templateId: { type: 'string', description: 'Template identifier' }
+			}
+		},
+		handler: async ({ params }) => {
+			const template = templates.getTemplate(params.templateId)
+			if (!template) {
+				const err = new Error('template not found')
+				err.status = 404
+				throw err
+			}
+			return template
+		}
+	},
+	{
+		method: 'POST',
+		path: '/api/agents',
+		capability: 'user',
+		summary: 'Create new agent',
+		description: 'Creates a new draft agent with defaults or from a selected starter template.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					name: { type: 'string', description: 'Agent name' },
+					description: { type: 'string', description: 'Agent description' },
+					template: { type: 'string', description: 'Optional template identifier (e.g. receiver, front-desk, dispatch, clinical)' },
+					template_id: { type: 'string', description: 'Alias for template' },
+					system_prompt: { type: 'string', description: 'Custom system prompt override' },
+					first_message: { type: 'string', description: 'Custom first message greeting override' },
+					schema: { type: 'string', description: 'Custom JSON extraction schema' },
+					emergency_phone: { type: 'string', description: 'Emergency callback phone' },
+					timezone: { type: 'string', description: 'Agent timezone' }
+				}
+			}
+		},
+		handler: async ({ body, userId }) => agents.create(body, userId)
 	},
 	{
 		method: 'GET',

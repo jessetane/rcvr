@@ -4,8 +4,9 @@ import 'dotenv/config'
 import db from '../db.js'
 import { provisionPhoneNumber, assignNumberToTrunk, getPhoneNumberSid, normalizePhone, assignEmergencyAddress, configurePhoneNumberSms, assignNumberToMessagingService } from '../phone.js'
 import { getProvider, setupOrMigrateAgent } from '../api/voice.js'
+import { applyTemplate } from '../api/templates.js'
 
-const providerName = process.argv[3] || 'elevenlabs'
+const providerName = process.argv[3] || 'retell'
 const envPrefix = providerName.toUpperCase()
 
 const trunkSid = process.env[`TWILIO_${envPrefix}_TRUNK_SID`]
@@ -24,12 +25,21 @@ if (!idOrName) {
 
 let agent = db.prepare('SELECT * FROM agents WHERE id = ? OR name = ?').get(idOrName, idOrName)
 if (!agent) {
-	console.log(`Agent "${idOrName}" not found. Creating new agent...`)
+	console.log(`Agent "${idOrName}" not found. Creating new agent with default template...`)
+	const templated = applyTemplate({ name: idOrName, voice_provider: providerName })
 	const res = db.prepare(`
-		INSERT INTO agents (name)
-		VALUES (?)
+		INSERT INTO agents (name, description, system_prompt, first_message, schema, voice_provider, voice_settings, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'draft')
 		RETURNING *
-	`).get(idOrName)
+	`).get(
+		templated.name,
+		templated.description || '',
+		templated.system_prompt || '',
+		templated.first_message || '',
+		templated.schema || '{}',
+		templated.voice_provider || 'retell',
+		typeof templated.voice_settings === 'string' ? templated.voice_settings : JSON.stringify(templated.voice_settings || {})
+	)
 	agent = res
 }
 

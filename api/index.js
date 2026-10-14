@@ -6,6 +6,7 @@ import * as voice from './voice.js'
 import * as mcp from './mcp.js'
 import * as notes from './notes.js'
 import * as router from './router.js'
+import * as templates from './templates.js'
 
 export {
 	auth,
@@ -15,5 +16,6 @@ export {
 	voice,
 	mcp,
 	notes,
-	router
+	router,
+	templates
 }

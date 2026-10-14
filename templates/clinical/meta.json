@@ -1,7 +1,14 @@
 {
-	"name": "Clinical Triage",
-	"description": "Standard after-hours triage for medical clinics.",
-	"first_message": "Gastroenterology, after-hours line. What's going on?",
-	"voice_provider": "elevenlabs",
-	"voice_agent_id": "cgS7D92Z47KkdtGgt8F3"
+	"name": "Medical & Clinic Triage",
+	"description": "After-hours patient symptom intake, clinical urgency classification, and physician on-call routing.",
+	"category": "Healthcare",
+	"first_message": "Thank you for calling {{agent.name}} after-hours triage. What symptoms or medical concern are you experiencing?",
+	"voice_provider": "retell",
+	"voice_settings": {
+		"retell": {
+			"responsiveness": 1.0,
+			"interruption_sensitivity": 1.0,
+			"enable_backchannel": false
+		}
+	}
 }

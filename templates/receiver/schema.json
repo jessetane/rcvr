@@ -1,0 +1,41 @@
+{
+	"category": {
+		"type": "string",
+		"role": "category",
+		"description": "Classification of the call urgency and type.",
+		"options": [
+			{ "value": "urgent", "label": "Urgent", "color": "#d73a49" },
+			{ "value": "message", "label": "Message", "color": "#0969da" },
+			{ "value": "inquiry", "label": "Inquiry", "color": "#2da44e" },
+			{ "value": "follow_up", "label": "Follow Up", "color": "#e8940a" }
+		]
+	},
+	"caller_name": {
+		"type": "string",
+		"description": "The caller's full name.",
+		"detail_layout": true
+	},
+	"callback_phone": {
+		"type": "string",
+		"description": "Best phone number to reach the caller back.",
+		"detail_layout": true
+	},
+	"organization": {
+		"type": "string",
+		"description": "Company, organization, or account affiliated with caller.",
+		"detail_layout": true
+	},
+	"termination": {
+		"type": "string",
+		"description": "How the call ended (e.g. agent hung up, user hang up, transferred).",
+		"detail_layout": true,
+		"source": "termination_reason"
+	},
+	"summary": {
+		"type": "string",
+		"description": "A concise 2-3 sentence summary of why the caller reached out and what was discussed.",
+		"detail_layout": "full",
+		"index_position": 1,
+		"fallback": "{{first_message}}"
+	}
+}

@@ -1,0 +1,14 @@
+{
+	"name": "SMB Front Desk & Lead Intake",
+	"description": "Front desk receptionist, customer service, booking inquiries, and lead qualification for businesses.",
+	"category": "Business",
+	"first_message": "Hello, thank you for contacting {{agent.name}}. How may I help you today?",
+	"voice_provider": "retell",
+	"voice_settings": {
+		"retell": {
+			"responsiveness": 1.0,
+			"interruption_sensitivity": 1.0,
+			"enable_backchannel": false
+		}
+	}
+}

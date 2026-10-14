@@ -1,0 +1,41 @@
+{
+	"intent": {
+		"type": "string",
+		"role": "category",
+		"description": "Primary intent of the customer inquiry.",
+		"options": [
+			{ "value": "lead", "label": "New Lead", "color": "#2da44e" },
+			{ "value": "booking", "label": "Booking / Appt", "color": "#0969da" },
+			{ "value": "support", "label": "Customer Support", "color": "#e8940a" },
+			{ "value": "staff", "label": "Staff Request", "color": "#8250df" }
+		]
+	},
+	"caller_name": {
+		"type": "string",
+		"description": "The customer or prospect name.",
+		"detail_layout": true
+	},
+	"contact_info": {
+		"type": "string",
+		"description": "Phone number or email address for callback.",
+		"detail_layout": true
+	},
+	"requested_date": {
+		"type": "string",
+		"description": "Requested appointment date, reservation time, or target project deadline.",
+		"detail_layout": true
+	},
+	"termination": {
+		"type": "string",
+		"description": "How the interaction concluded.",
+		"detail_layout": true,
+		"source": "termination_reason"
+	},
+	"summary": {
+		"type": "string",
+		"description": "A concise summary of the customer's request and required next steps.",
+		"detail_layout": "full",
+		"index_position": 1,
+		"fallback": "{{first_message}}"
+	}
+}

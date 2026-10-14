@@ -1,27 +1,17 @@
-# Agent Templates
+# Agent Starter Templates
 
-This directory contains pre-defined templates for different types of agents. Each template is a self-contained folder that includes the system prompt, data extraction schema, and default configuration.
+This directory contains pre-defined starter templates for agents. Each template is a self-contained folder that includes the system prompt, data extraction schema, and default configuration.
 
 ## Structure
 
-Each template folder (e.g., `templates/hospitality/`) must contain:
-
-- **`prompt.md`**: The full system prompt for the agent. This defines the agent's identity, role, and logic.
-- **`schema.json`**: A JSON object defining the fields to be extracted from the conversation. This follows the project's dynamic extraction format.
-- **`meta.json`**: (Optional) Default configuration for the agent, such as `first_message`, `voice_provider`, and `voice_agent_id`.
+Each template folder (e.g. `templates/receiver/`) contains:
+- **`meta.json`**: Display name, description, category, default `first_message`, voice provider, and default voice settings.
+- **`prompt.md`**: The full system prompt written out-of-the-box. Uses `{{agent.name}}` for clean runtime interpolation.
+- **`schema.json`**: Dynamic JSON extraction schema for structured summaries, categorized badges, and index display.
 
 ## Available Templates
 
-### `clinical`
-Designed for healthcare settings, specifically after-hours triage.
-- **Focus:** Urgency classification (Emergency, Review, Routine), patient identity collection, and medical safety.
-- **Tone:** Calm, direct, and warm.
-
-### `hospitality`
-Designed for inns, hotels, and restaurants.
-- **Focus:** Reservation inquiries (lodging and dining), staff transfers, and guest service.
-- **Tone:** Warm, artistic, and welcoming. Unlike clinical templates, this has a high preference for transferring to human staff when requested.
-
-## Usage
-
-These templates serve as the "blueprints" for new agent instances. When creating an agent through the platform, selecting a template will automatically populate the agent's `system_prompt` and `schema` in the database.
+1. **`receiver` (Default):** General Personal / Business Receiver (smart voicemail, message taking, urgent call forwarding).
+2. **`front-desk`:** SMB Front Desk & Lead Intake (customer service, appointment/booking intake, quote requests).
+3. **`dispatch`:** Property & Service Dispatch (24/7 maintenance triage, emergency water/gas routing, work order logging).
+4. **`clinical`:** Medical & Clinic Triage (after-hours symptom intake, patient identity verification, urgency classification).

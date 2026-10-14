@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import db from '../db.js'
-import { request, getAppName } from '../util.js'
+import { request, getAppName, resolveTemplate } from '../util.js'
 import { normalizePhone } from '../phone.js'
 import { getTools, getMcpServers, getAgentMcpToken } from '../mcp/index.js'
 import { getFormattedRecentHistory } from './interactions.js'
@@ -40,7 +40,19 @@ class VoiceProvider {
 	buildSystemPrompt (options) {
 		const sections = []
 		let basePrompt = (options.system_prompt || '').replace(/\n## Tools Available to You[\s\S]*/i, '').trim()
-		if (basePrompt) sections.push(basePrompt)
+		if (basePrompt) {
+			const agentContext = {
+				agent: {
+					name: options.name || 'this service',
+					description: options.description || '',
+					phone: options.phone || '',
+					emergency_phone: options.emergency_phone || '',
+					timezone: options.timezone || 'America/New_York'
+				}
+			}
+			basePrompt = resolveTemplate(basePrompt, agentContext)
+			sections.push(basePrompt)
+		}
 		const members = options.all_members || options.on_call_members || []
 		if (members.length > 0) {
 			const staffList = members.map(m => {

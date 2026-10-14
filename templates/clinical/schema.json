@@ -2,37 +2,37 @@
 	"urgency": {
 		"type": "string",
 		"role": "category",
-		"description": "Classify the call's urgency.\n\nEMERGENCY: Immediate threat to life or safety.\nREVIEW: Non-emergency concerns requiring timely follow-up.\nROUTINE: Standard, non-urgent matters.\n\nDefault to REVIEW if unclear.",
+		"description": "Classify the call's medical urgency.\n\nEMERGENCY: Immediate threat to life or safety.\nREVIEW: Non-emergency concerns requiring timely physician follow-up.\nROUTINE: Standard, non-urgent clinical matters.\n\nDefault to REVIEW if unclear.",
 		"options": [
-			{ "value": "emergency", "label": "Emergency", "color": "#ff5252" },
-			{ "value": "review", "label": "Review", "color": "#ffb74d" },
-			{ "value": "routine", "label": "Routine", "color": "#81c784" }
+			{ "value": "emergency", "label": "Emergency", "color": "#d73a49" },
+			{ "value": "review", "label": "Review", "color": "#e8940a" },
+			{ "value": "routine", "label": "Routine", "color": "#2da44e" }
 		]
 	},
 	"patient_name": {
 		"type": "string",
-		"description": "The patient's full name exactly as they stated it.",
+		"description": "The patient's legal name as stated.",
 		"detail_layout": true
 	},
 	"patient_dob": {
 		"type": "string",
-		"description": "The patient's date of birth. ALWAYS format as an ISO 8601 string.",
+		"description": "The patient's date of birth in ISO 8601 or YYYY-MM-DD format.",
 		"detail_layout": true
 	},
-	"physician_name": {
+	"provider_name": {
 		"type": "string",
-		"description": "The name of the doctor the patient says they see.",
+		"description": "The regular physician or clinic provider mentioned.",
 		"detail_layout": true
 	},
 	"termination": {
 		"type": "string",
-		"description": "How the call ended (e.g. user hang up, agent ran end_call, transfer, etc).",
+		"description": "How the triage call concluded.",
 		"detail_layout": true,
 		"source": "termination_reason"
 	},
 	"summary": {
 		"type": "string",
-		"description": "A 2-3 sentence plain-language summary of why the patient called and what was discussed.",
+		"description": "A concise 2-3 sentence clinical summary of reported symptoms, timeline, and triage routing.",
 		"detail_layout": "full",
 		"index_position": 1,
 		"fallback": "{{first_message}}"

@@ -105,6 +105,14 @@ state.data = new DataLoader({
 		notes: async function (agentId) {
 			const res = await request(`/api/agents/${agentId}/notes`)
 			return res.json()
+		},
+		templates: async function () {
+			const res = await request('/api/templates')
+			return res.json()
+		},
+		template: async function (id) {
+			const res = await request(`/api/templates/${id}`)
+			return res.json()
 		}
 	}
 })

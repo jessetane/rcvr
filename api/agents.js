@@ -4,10 +4,12 @@ import { normalizePhone, sendSms } from '../phone.js'
 import { validateAndNormalizeIdentifier, sendMail, getAppName } from '../util.js'
 import { setupOrMigrateAgent } from './voice.js'
 import { getUserByIdentifier } from './auth.js'
+import { applyTemplate } from './templates.js'
 
 export {
 	list,
 	get,
+	create,
 	update,
 	listMembers,
 	addMember,
@@ -27,6 +29,47 @@ function list (userId) {
 
 function get (agentId) {
 	return db.prepare(`SELECT * FROM agents WHERE id = ?`).get(agentId)
+}
+
+async function create (body = {}, userId = null) {
+	const templateId = body.template || body.template_id || undefined
+	const templated = applyTemplate(body, templateId)
+	const name = (templated.name || '').trim() || 'New Agent'
+	const description = (templated.description || '').trim()
+	const systemPrompt = templated.system_prompt || ''
+	const firstMessage = templated.first_message || ''
+	const schema = typeof templated.schema === 'string' ? templated.schema : JSON.stringify(templated.schema || {})
+	const timezone = templated.timezone || 'America/New_York'
+	const voiceProvider = templated.voice_provider || 'retell'
+	const voiceSettings = typeof templated.voice_settings === 'string' ? templated.voice_settings : JSON.stringify(templated.voice_settings || {})
+	const emergencyPhone = templated.emergency_phone ? normalizePhone(templated.emergency_phone) : ''
+	const newAgentId = (body.id || '').trim() || crypto.randomBytes(16).toString('hex')
+
+	const agent = db.prepare(`
+		INSERT INTO agents (
+			id, name, description, system_prompt, first_message, schema,
+			timezone, voice_provider, voice_settings, emergency_phone, status
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')
+		RETURNING *
+	`).get(newAgentId, name, description, systemPrompt, firstMessage, schema, timezone, voiceProvider, voiceSettings, emergencyPhone)
+
+	if (userId) {
+		const user = db.prepare('SELECT display_name FROM users WHERE id = ?').get(userId)
+		const userPhone = db.prepare(`
+			SELECT identifier FROM user_identities WHERE user_id = ? AND provider = 'phone' LIMIT 1
+		`).get(userId)?.identifier || ''
+		const userEmail = db.prepare(`
+			SELECT identifier FROM user_identities WHERE user_id = ? AND provider = 'email' LIMIT 1
+		`).get(userId)?.identifier || ''
+
+		db.prepare(`
+			INSERT INTO agent_team (agent_id, user_id, role, display_name, phone, email)
+			VALUES (?, ?, 'admin', ?, ?, ?)
+		`).run(agent.id, userId, user?.display_name || '', userPhone, userEmail)
+	}
+
+	console.log(`[Agent] Created new agent ${agent.id} (${agent.name})${userId ? ` by user ${userId}` : ''}`)
+	return agent
 }
 
 async function update (agentId, body = {}, userId = null) {
