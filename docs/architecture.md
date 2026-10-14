@@ -23,8 +23,9 @@ The platform implements a secure, passwordless OTP authentication flow:
 
 The platform isolates all operations by agent/tenant:
 
-- **Agents:** Each agent possesses a dedicated phone number, customizable system prompt, first message greeting, voice settings, and extraction schema.
-- **Users & Teams:** Users can belong to multiple agent teams with distinct roles and on-call statuses.
+- **Agents:** Each agent possesses a dedicated phone number, customizable system prompt, first message greeting, voice settings, extraction schema, and dedicated lifecycle/billing status (`draft`, `active`, `past_due`, `canceled`).
+- **Users & Teams:** Users can belong to multiple agent teams with distinct roles (`admin`, `staff`, `developer`) and on-call statuses.
+- **Subscriptions & Billing Isolation:** Subscriptions and Stripe Customers are tied directly to agents (rather than users). Users have no individual subscriptions. Any team member with role `'admin'` on an agent can view and manage that agent's billing, checkout session, and Stripe Customer Portal.
 - **Data Partitioning:** Interaction records, message event logs, and settings are strictly partitioned by `agent_id`.
 - **Internal Tooling:** CLI tools in `bin/` automate agent provisioning, number acquisition, SIP trunk routing, and user management.
 
