@@ -16,8 +16,9 @@ A multi-tenant, omnichannel AI interaction management platform that replaces tra
 	- [CLI Administration](docs/cli.md) — Provisioning, synchronization, and user management guide.
 	- [Environment Template](.env.example) — Complete reference for configuration and credentials.
 - **Product & Commercial**
+	- [Launch Roadmap](docs/roadmap.md) — Prioritized critical path to launch across billing, templates, security, and compliance.
 	- [Competitive Landscape](docs/comps.md) — Market analysis of AI interaction management and answering services.
-	- [Pricing & Unit Economics](docs/pricing.md) — Flat-rate interaction pricing and cost comparison.
+	- [Pricing & Unit Economics](docs/pricing.md) — Sandbox preview, 4-tier pricing ($15 / $79 / $199 / Enterprise), overage controls, and COGS analysis.
 
 ---
 
