@@ -30,19 +30,21 @@ export async function up (db) {
 		db.exec(`ALTER TABLE email_otps ADD COLUMN link_user_id TEXT REFERENCES users(id)`)
 	} catch (e) {}
 
-	// Backfill existing user phone numbers into user_identities
-	const usersWithPhone = db.prepare(`SELECT id, phone, created_at FROM users WHERE phone IS NOT NULL AND trim(phone) != ''`).all()
+	const userCols = db.prepare(`PRAGMA table_info(users)`).all().map(c => c.name)
 	const insertIdentity = db.prepare(`
 		INSERT OR IGNORE INTO user_identities (id, user_id, provider, identifier, verified_at, created_at)
 		VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?)
 	`)
-	for (const u of usersWithPhone) {
-		insertIdentity.run(u.id, 'phone', u.phone.trim(), u.created_at || new Date().toISOString(), u.created_at || new Date().toISOString())
+	if (userCols.includes('phone')) {
+		const usersWithPhone = db.prepare(`SELECT id, phone, created_at FROM users WHERE phone IS NOT NULL AND trim(phone) != ''`).all()
+		for (const u of usersWithPhone) {
+			insertIdentity.run(u.id, 'phone', u.phone.trim(), u.created_at || new Date().toISOString(), u.created_at || new Date().toISOString())
+		}
 	}
-
-	// Backfill existing user emails into user_identities
-	const usersWithEmail = db.prepare(`SELECT id, email, created_at FROM users WHERE email IS NOT NULL AND trim(email) != ''`).all()
-	for (const u of usersWithEmail) {
-		insertIdentity.run(u.id, 'email', u.email.trim().toLowerCase(), u.created_at || new Date().toISOString(), u.created_at || new Date().toISOString())
+	if (userCols.includes('email')) {
+		const usersWithEmail = db.prepare(`SELECT id, email, created_at FROM users WHERE email IS NOT NULL AND trim(email) != ''`).all()
+		for (const u of usersWithEmail) {
+			insertIdentity.run(u.id, 'email', u.email.trim().toLowerCase(), u.created_at || new Date().toISOString(), u.created_at || new Date().toISOString())
+		}
 	}
 }

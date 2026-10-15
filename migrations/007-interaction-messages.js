@@ -16,7 +16,10 @@ export async function up (db) {
 		CREATE INDEX IF NOT EXISTS idx_interaction_messages_order 
 			ON interaction_messages (interaction_id, time_offset_seconds ASC, created_at ASC);
 	`)
-	const rows = db.prepare(`SELECT id, channel, transcript, created_at FROM interactions WHERE transcript IS NOT NULL AND transcript != ''`).all()
+	const cols = db.prepare(`PRAGMA table_info(interactions)`).all().map(c => c.name)
+	const rows = cols.includes('transcript')
+		? db.prepare(`SELECT id, channel, transcript, created_at FROM interactions WHERE transcript IS NOT NULL AND transcript != ''`).all()
+		: []
 	const insertStmt = db.prepare(`
 		INSERT INTO interaction_messages (interaction_id, channel, role, type, content, time_offset_seconds, created_at)
 		VALUES (?, ?, ?, 'text', ?, ?, ?)

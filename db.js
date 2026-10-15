@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-const dbPath = process.env.DB_FILE || path.join(__dirname, 'data.db')
+const dbPath = process.env.DB_FILE || (process.env.NODE_TEST_CONTEXT ? ':memory:' : path.join(__dirname, 'data.db'))
 const db = new Database(dbPath)
 db.pragma('busy_timeout = 5000')
 db.pragma('journal_mode = WAL')
@@ -208,6 +208,17 @@ try {
 } catch (e) {}
 
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interaction_messages_order ON interaction_messages (interaction_id, time_offset_seconds ASC, created_at ASC)`)
+
+db.exec(`
+	CREATE TABLE IF NOT EXISTS agent_mcp_servers (
+		id          TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+		agent_id    TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+		name        TEXT,
+		url         TEXT NOT NULL,
+		token       TEXT,
+		created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+	)
+`)
 
 export default db
 

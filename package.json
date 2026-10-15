@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "test": "node --test 'test/**/*.js'"
+    "test": "DB_FILE=:memory: node --test 'test/**/*.js'"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
