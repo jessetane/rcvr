@@ -6,7 +6,15 @@ class AgentsIndex extends HTMLElement {
 		this.innerHTML = `
 			<div class="column narrow top">
 				<div class="content">
-					<h1 id=title>My Agents</h1>
+					<div class="row spread centerY wrap tight" style="margin-bottom:1rem;">
+						<h1 id=title>My Agents</h1>
+						<a href="/agents/new" class="button positive short">+ New Agent</a>
+					</div>
+					<div id="empty-state" class="column tight hidden" style="padding:1.5rem; text-align:center; border:1px dashed var(--border); border-radius:var(--button-border-radius);">
+						<div class="bold">No agents yet</div>
+						<div class="small muted" style="margin-bottom:0.75rem;">Create your first voice & SMS agent in seconds using a starter template.</div>
+						<a href="/agents/new" class="button positive short align-center" style="align-self:center;">Create Your First Agent</a>
+					</div>
 					<div id="index" class="column tight"></div>
 				</div>
 			</div>
@@ -28,12 +36,13 @@ class AgentsIndex extends HTMLElement {
 		const agentsList = agents?.value || []
 		const memberSources = agentsList.map(a => `members/${a.id}`)
 		const data = state.data.load(['account', 'agents', ...memberSources], this)
-		if (agents?.value && agents.value.length === 1) {
-			state.url.push(`/agents/${agents.value[0].id}`, true)
-			return
-		}
+		const isEmpty = !agents?.loading && agentsList.length === 0
 		hb(this, {
+			'#empty-state': {
+				$class: { hidden: !isEmpty }
+			},
 			'#index': {
+				$class: { hidden: isEmpty },
 				$list: {
 					key: 'id',
 					items: agentsList,

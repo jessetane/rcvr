@@ -1,6 +1,7 @@
 import hb from 'hyperbind'
 import state from '../state.js'
-import { request, fmtPhone } from '../util.js'
+import { request, fmtPhone, escapeHtml } from '../util.js'
+import '../agent-activation/index.js'
 
 class AgentTest extends HTMLElement {
 	agentId = null
@@ -32,6 +33,16 @@ class AgentTest extends HTMLElement {
 			<div class="column narrow top">
 				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
 				<x-agent-nav></x-agent-nav>
+				<div id="activation-banner" class="row spread centerY wrap tight hidden" style="padding:0.75rem 1rem; border:1px solid var(--border); border-radius:var(--button-border-radius); background:var(--input-bg); margin-bottom:0.5rem;">
+					<div class="column tight">
+						<div class="row centerY tight">
+							<span class="badge caps">Sandbox Mode</span>
+							<span class="bold">Agent is ready to test</span>
+						</div>
+						<div class="small muted">Ready to receive live customer calls? Choose a local phone number and plan.</div>
+					</div>
+					<button id="activate-btn" type="button" class="positive short">Activate Live Number</button>
+				</div>
 				<div class="row spread centerY wrap tight">
 					<h1>In-Browser Test</h1>
 					<div class="small muted row centerY tight wrap">
@@ -69,6 +80,15 @@ class AgentTest extends HTMLElement {
 						<button id="send-chat-btn" class="positive short" type="submit">Send</button>
 					</form>
 				</div>
+				<div id="extracted-panel" class="test-card column">
+					<div class="row spread centerY tight">
+						<div class="bold">Extracted Data & Summary</div>
+						<div id="summary-status" class="small muted">Waiting for call/chat interaction...</div>
+					</div>
+					<div id="extracted-fields" class="column tight" style="margin-top:0.5rem;">
+						<div class="small muted">No structured data extracted yet.</div>
+					</div>
+				</div>
 			</div>
 		`
 		this.initListeners()
@@ -88,6 +108,16 @@ class AgentTest extends HTMLElement {
 		this.querySelector('#reset-caller-btn').onclick = () => this.resetCaller()
 		this.querySelector('#clear-chat-btn').onclick = () => this.clearChat()
 		this.querySelector('#chat-form').onsubmit = (e) => this.handleChatSubmit(e)
+		this.querySelector('#activate-btn').onclick = () => this.openActivationModal()
+	}
+
+	openActivationModal () {
+		const parts = state.url.pathname.split('/')
+		const agentId = parts[2]
+		if (!agentId) return
+		const modal = document.createElement('x-activation-modal')
+		modal.agentId = agentId
+		document.body.appendChild(modal)
 	}
 
 	resetCaller () {
@@ -507,6 +537,8 @@ class AgentTest extends HTMLElement {
 			const suffix = 1000000 + (Math.abs(hash) % 9000000)
 			this.testCallerPhone = `+1555${suffix}`
 		}
+		let extractedHtml = '<div class="small muted">No structured data extracted yet.</div>'
+		let summaryText = 'Waiting for call/chat interaction...'
 		if (this.testInteractionId) {
 			const interaction = data[`interaction/${agentId}/${this.testInteractionId}`]?.value
 			if (interaction && Array.isArray(interaction.messages)) {
@@ -519,11 +551,28 @@ class AgentTest extends HTMLElement {
 					this.renderChatMessages()
 				}
 			}
+			if (interaction?.extracted_data && Object.keys(interaction.extracted_data).length > 0) {
+				const entries = Object.entries(interaction.extracted_data)
+				extractedHtml = entries.map(([k, v]) => {
+					const label = escapeHtml(k.replace(/_/g, ' '))
+					const valStr = escapeHtml(typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v ?? '—'))
+					return `<div class="row centerY spread tight" style="padding:0.25rem 0; border-bottom:1px solid var(--border);"><span class="bold small caps">${label}:</span> <span class="small">${valStr}</span></div>`
+				}).join('')
+				summaryText = interaction.summarized_at ? `Summarized at ${new Date(interaction.summarized_at).toLocaleTimeString()}` : 'Extraction in progress...'
+			}
 		}
+		const extractedContainer = this.querySelector('#extracted-fields')
+		if (extractedContainer) extractedContainer.innerHTML = extractedHtml
+		const isSandbox = !agent?.phone || agent?.status === 'sandbox'
+		const canActivate = isSandbox || agent?.status === 'canceled'
 		hb(this, {
 			'#agent-name': agent?.name || 'Agent',
 			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
-			'#caller-display': this.testCallerPhone ? fmtPhone(this.testCallerPhone) : 'Default'
+			'#caller-display': this.testCallerPhone ? fmtPhone(this.testCallerPhone) : 'Default',
+			'#summary-status': summaryText,
+			'#activation-banner': {
+				$class: { hidden: !canActivate }
+			}
 		})
 	}
 }

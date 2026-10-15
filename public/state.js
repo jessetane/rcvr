@@ -113,6 +113,14 @@ state.data = new DataLoader({
 		template: async function (id) {
 			const res = await request(`/api/templates/${id}`)
 			return res.json()
+		},
+		plans: async function () {
+			const res = await request('/api/plans')
+			return res.json()
+		},
+		usage: async function (agentId) {
+			const res = await request(`/api/agents/${agentId}/usage`)
+			return res.json()
 		}
 	}
 })
@@ -129,17 +137,18 @@ state.rpc = new WebSocketRpc({
 			if (payload?.notes && agentId) {
 				state.data.invalidate([`notes/${agentId}`])
 			} else if (agentId && interactionId) {
-				state.data.invalidate([`interactions/${agentId}`, `interaction/${agentId}/${interactionId}`])
+				state.data.invalidate([`interactions/${agentId}`, `interaction/${agentId}/${interactionId}`, `usage/${agentId}`])
 			} else if (agentId) {
-				state.data.invalidate([`notes/${agentId}`])
+				state.data.invalidate(['agents', `agent/${agentId}`, `usage/${agentId}`, `notes/${agentId}`])
 				for (const key of state.data.cacheSource.keys()) {
 					if (key === `interactions/${agentId}` || key.startsWith(`interaction/${agentId}/`)) {
 						state.data.cacheSource.delete(key)
 					}
 				}
 			} else {
+				state.data.invalidate('agents')
 				for (const key of state.data.cacheSource.keys()) {
-					if (key.startsWith('interaction') || key.startsWith('notes')) {
+					if (key.startsWith('interaction') || key.startsWith('notes') || key.startsWith('agent/') || key.startsWith('usage/')) {
 						state.data.cacheSource.delete(key)
 					}
 				}

@@ -11,6 +11,7 @@ import './login/index.js'
 import './login-verify/index.js'
 import './account/index.js'
 import './agents-index/index.js'
+import './agent-new/index.js'
 import './interaction-meta/index.js'
 import './interactions-index/index.js'
 import './interaction-single/index.js'
@@ -49,6 +50,8 @@ class App extends HTMLElement {
 			view = 'x-account'
 		} else if (pathname === '/agents') {
 			view = 'x-agents-index'
+		} else if (pathname === '/agents/new') {
+			view = 'x-agent-new'
 		} else if (pathname.match(/^\/agents\/[^\/]+\/settings$/)) {
 			view = 'x-agent-settings'
 		} else if (pathname.match(/^\/agents\/[^\/]+\/team$/)) {

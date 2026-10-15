@@ -525,7 +525,7 @@ const server = http.createServer(async (req, res) => {
 		if (!agent) {
 			return send(res, 404, { error: 'Agent not found' })
 		}
-		const provider = api.voice.getProvider(agent.voice_provider || 'elevenlabs')
+		const provider = api.voice.getProvider(agent.voice_provider || 'retell')
 		const rawBody = await readBody(req)
 		let payload = {}
 		try {
@@ -642,6 +642,7 @@ const server = http.createServer(async (req, res) => {
 			'/login': true,
 			'/login/verify': true,
 			'/agents': true,
+			'/agents/new': true,
 			'/account': true,
 			'/privacy': true,
 			'/terms': true
