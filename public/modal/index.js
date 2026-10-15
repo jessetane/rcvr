@@ -38,10 +38,15 @@ class Modal extends HTMLElement {
   close = () => {
     this.dispatchEvent(new Event('close.before'))
     this.classList.add('hide')
-    this.addEventListener('transitionend', () => {
+    let removed = false
+    const onEnd = () => {
+      if (removed) return
+      removed = true
       this.remove()
       this.dispatchEvent(new Event('close'))
-    }, { once: true })
+    }
+    this.addEventListener('transitionend', onEnd, { once: true })
+    setTimeout(onEnd, 400)
   }
 }
 
