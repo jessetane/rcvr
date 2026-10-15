@@ -246,6 +246,15 @@ export async function provisionAgentPhone (agentId, phoneOrAreaCode, options = {
 			}
 		}
 
+		const voiceUrl = options.voiceUrl || (appUrl ? `${appUrl}/webhook/voice/incoming` : null)
+		if (voiceUrl) {
+			try {
+				await configurePhoneNumberVoice(twilioNumber.sid, voiceUrl)
+			} catch (err) {
+				console.warn(`[Phone] Warning: Could not configure Voice webhook: ${err.message}`)
+			}
+		}
+
 		if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
 			try {
 				await assignNumberToMessagingService(twilioNumber.sid)
@@ -474,6 +483,32 @@ export async function configurePhoneNumberSms (phoneNumberSid, smsUrl) {
 	return await res.json()
 }
 
+/**
+ * Configures the Voice webhook URL for an incoming phone number.
+ * @param {string} phoneNumberSid - The Twilio Phone Number SID.
+ * @param {string} voiceUrl - The webhook URL for incoming voice calls.
+ */
+export async function configurePhoneNumberVoice (phoneNumberSid, voiceUrl) {
+	if (!auth) throw new Error('TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are required')
+	const url = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/IncomingPhoneNumbers/${phoneNumberSid}.json`
+	const res = await request(url, {
+		method: 'POST',
+		headers: {
+			'Authorization': `Basic ${auth}`,
+			'Content-Type': 'application/x-www-form-urlencoded'
+		},
+		body: new URLSearchParams({
+			VoiceUrl: voiceUrl,
+			VoiceMethod: 'POST'
+		})
+	})
+	if (!res.ok) {
+		const err = await res.json()
+		throw new Error(`Failed to configure Voice URL: ${err.message || res.statusText}`)
+	}
+	return await res.json()
+}
+
 
 /**
  * Sends an outbound SMS message via Twilio.
@@ -484,7 +519,7 @@ export async function configurePhoneNumberSms (phoneNumberSid, smsUrl) {
 export async function sendSms (to, from, body) {
 	const normalizedTo = normalizePhone(to)
 	const normalizedFrom = normalizePhone(from)
-	if (isTestPhone(normalizedTo) || isTestPhone(normalizedFrom)) {
+	if (isTestPhone(normalizedTo) || isTestPhone(normalizedFrom) || !auth) {
 		console.log(`[SMS:Mock] Outbound SMS from ${normalizedFrom} to ${normalizedTo}: "${body}"`)
 		return { sid: `mock_sms_${Date.now()}`, status: 'delivered' }
 	}
