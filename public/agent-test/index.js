@@ -64,6 +64,7 @@ class AgentTest extends HTMLElement {
 						</div>
 					</div>
 					<canvas id="waveform" class="waveform-canvas" width="600" height="80"></canvas>
+					<div id="call-error" class="small bold negative hidden" style="color:var(--negative, #db5d5d); word-break:break-word;"></div>
 					<div id="call-info" class="small muted">Connect your microphone to the live voice agent without telephony carrier charges.</div>
 				</div>
 				<div id="chat-panel" class="test-card column">
@@ -150,6 +151,11 @@ class AgentTest extends HTMLElement {
 		const statusBadge = this.querySelector('#call-status-badge')
 		const callBtn = this.querySelector('#call-btn')
 		const muteBtn = this.querySelector('#mute-btn')
+		const errorEl = this.querySelector('#call-error')
+		if (errorEl) {
+			errorEl.textContent = ''
+			errorEl.classList.add('hidden')
+		}
 		statusBadge.textContent = 'Connecting...'
 		statusBadge.style.background = '#e67e22'
 		statusBadge.style.color = '#fff'
@@ -170,10 +176,6 @@ class AgentTest extends HTMLElement {
 					caller_phone: this.testCallerPhone
 				})
 			})
-			if (!res.ok) {
-				const err = await res.json()
-				throw new Error(err.error || 'Failed to initiate web call')
-			}
 			const data = await res.json()
 			if (data.interaction_id) {
 				this.testInteractionId = data.interaction_id
@@ -200,14 +202,8 @@ class AgentTest extends HTMLElement {
 			this.startTimer()
 		} catch (err) {
 			console.error('Failed to start voice call:', err)
-			statusBadge.textContent = 'Failed'
-			statusBadge.style.background = '#db5d5d'
-			callBtn.disabled = false
-			callBtn.textContent = 'Start Voice Test'
-			callBtn.classList.remove('negative')
-			callBtn.classList.add('positive')
-			alert(`Microphone / Call Error: ${err.message}`)
-			this.stopVoiceCall()
+			state.log.error(`Call error: ${err.message}`)
+			this.stopVoiceCall({ error: err })
 		}
 	}
 
@@ -220,7 +216,8 @@ class AgentTest extends HTMLElement {
 		})
 		this.retellClient.on('error', (err) => {
 			console.error('[VoiceTest:Retell] Error:', err)
-			if (this.isCalling) this.stopVoiceCall()
+			state.log.error(`Retell call error: ${err?.message || err}`)
+			if (this.isCalling) this.stopVoiceCall({ error: err })
 		})
 		await this.retellClient.startCall({
 			accessToken,
@@ -229,60 +226,61 @@ class AgentTest extends HTMLElement {
 	}
 
 	connectElevenLabsWs (url, dynamicVariables, mediaSource) {
-		try {
-			this.nextPlayTime = 0
-			this.webSocket = new WebSocket(url)
-			this.webSocket.onopen = () => {
-				console.log('[VoiceTest] Connected to ElevenLabs WebSocket')
-				if (dynamicVariables) {
+		this.nextPlayTime = 0
+		this.webSocket = new WebSocket(url)
+		this.webSocket.onerror = (err) => {
+			console.error('[VoiceTest] WebSocket error:', err)
+			state.log.error('ElevenLabs WebSocket connection failed')
+			if (this.isCalling) this.stopVoiceCall({ error: new Error('WebSocket connection failed') })
+		}
+		this.webSocket.onopen = () => {
+			console.log('[VoiceTest] Connected to ElevenLabs WebSocket')
+			if (dynamicVariables) {
+				this.webSocket.send(JSON.stringify({
+					type: 'conversation_initiation_client_data',
+					dynamic_variables: dynamicVariables
+				}))
+			}
+			if (this.audioContext && mediaSource) {
+				this.scriptProcessor = this.audioContext.createScriptProcessor(4096, 1, 1)
+				mediaSource.connect(this.scriptProcessor)
+				this.scriptProcessor.connect(this.audioContext.destination)
+				this.scriptProcessor.onaudioprocess = (e) => {
+					if (!this.isCalling || this.isMuted || this.webSocket?.readyState !== WebSocket.OPEN) return
+					const input = e.inputBuffer.getChannelData(0)
+					const pcm16 = new Int16Array(input.length)
+					for (let i = 0; i < input.length; i++) {
+						const s = Math.max(-1, Math.min(1, input[i]))
+						pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF
+					}
+					const bytes = new Uint8Array(pcm16.buffer)
+					let binary = ''
+					for (let i = 0; i < bytes.byteLength; i++) {
+						binary += String.fromCharCode(bytes[i])
+					}
 					this.webSocket.send(JSON.stringify({
-						type: 'conversation_initiation_client_data',
-						dynamic_variables: dynamicVariables
+						user_audio_chunk: btoa(binary)
 					}))
 				}
-				if (this.audioContext && mediaSource) {
-					this.scriptProcessor = this.audioContext.createScriptProcessor(4096, 1, 1)
-					mediaSource.connect(this.scriptProcessor)
-					this.scriptProcessor.connect(this.audioContext.destination)
-					this.scriptProcessor.onaudioprocess = (e) => {
-						if (!this.isCalling || this.isMuted || this.webSocket?.readyState !== WebSocket.OPEN) return
-						const input = e.inputBuffer.getChannelData(0)
-						const pcm16 = new Int16Array(input.length)
-						for (let i = 0; i < input.length; i++) {
-							const s = Math.max(-1, Math.min(1, input[i]))
-							pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF
-						}
-						const bytes = new Uint8Array(pcm16.buffer)
-						let binary = ''
-						for (let i = 0; i < bytes.byteLength; i++) {
-							binary += String.fromCharCode(bytes[i])
-						}
-						this.webSocket.send(JSON.stringify({
-							user_audio_chunk: btoa(binary)
-						}))
-					}
+			}
+		}
+		this.webSocket.onmessage = (event) => {
+			try {
+				const msg = JSON.parse(event.data)
+				if (msg.type === 'ping' && msg.ping_event?.event_id) {
+					this.webSocket.send(JSON.stringify({
+						type: 'pong',
+						event_id: msg.ping_event.event_id
+					}))
+				} else if (msg.type === 'audio' && msg.audio_event?.audio_base_64) {
+					this.playPcmChunk(msg.audio_event.audio_base_64)
+				} else if (msg.type === 'interruption') {
+					this.nextPlayTime = this.audioContext ? this.audioContext.currentTime : 0
 				}
-			}
-			this.webSocket.onmessage = (event) => {
-				try {
-					const msg = JSON.parse(event.data)
-					if (msg.type === 'ping' && msg.ping_event?.event_id) {
-						this.webSocket.send(JSON.stringify({
-							type: 'pong',
-							event_id: msg.ping_event.event_id
-						}))
-					} else if (msg.type === 'audio' && msg.audio_event?.audio_base_64) {
-						this.playPcmChunk(msg.audio_event.audio_base_64)
-					} else if (msg.type === 'interruption') {
-						this.nextPlayTime = this.audioContext ? this.audioContext.currentTime : 0
-					}
-				} catch (e) {}
-			}
-			this.webSocket.onclose = () => {
-				if (this.isCalling) this.stopVoiceCall()
-			}
-		} catch (e) {
-			console.warn('[VoiceTest] WebSocket connection failed:', e)
+			} catch (e) {}
+		}
+		this.webSocket.onclose = () => {
+			if (this.isCalling) this.stopVoiceCall()
 		}
 	}
 
@@ -309,7 +307,7 @@ class AgentTest extends HTMLElement {
 		this.nextPlayTime += audioBuffer.duration
 	}
 
-	stopVoiceCall () {
+	stopVoiceCall (opts = {}) {
 		const activeVoiceId = this.voiceInteractionId
 		const activeAgentId = this.agentId || state.url.pathname.split('/')[2]
 		const durationSeconds = this.callStartTime ? Math.max(1, Math.round((Date.now() - this.callStartTime) / 1000)) : 0
@@ -356,9 +354,27 @@ class AgentTest extends HTMLElement {
 		const callBtn = this.querySelector('#call-btn')
 		const muteBtn = this.querySelector('#mute-btn')
 		const timer = this.querySelector('#call-timer')
+		const errorEl = this.querySelector('#call-error')
+		if (errorEl) {
+			if (opts?.error) {
+				const msg = opts.error.message || String(opts.error)
+				errorEl.textContent = `Call error: ${msg}`
+				errorEl.classList.remove('hidden')
+			} else {
+				errorEl.textContent = ''
+				errorEl.classList.add('hidden')
+			}
+		}
 		if (statusBadge) {
-			statusBadge.textContent = 'Ended'
-			statusBadge.style.background = ''
+			if (opts?.error) {
+				statusBadge.textContent = 'Failed'
+				statusBadge.style.background = '#db5d5d'
+				statusBadge.style.color = '#fff'
+			} else {
+				statusBadge.textContent = 'Ended'
+				statusBadge.style.background = ''
+				statusBadge.style.color = ''
+			}
 		}
 		if (callBtn) {
 			callBtn.disabled = false
@@ -461,10 +477,6 @@ class AgentTest extends HTMLElement {
 					caller_phone: this.testCallerPhone
 				})
 			})
-			if (!res.ok) {
-				const err = await res.json()
-				throw new Error(err.error || 'Failed to send test chat')
-			}
 			const data = await res.json()
 			if (data.interaction_id) this.testInteractionId = data.interaction_id
 			if (data.caller_phone) this.testCallerPhone = data.caller_phone
@@ -477,6 +489,7 @@ class AgentTest extends HTMLElement {
 			this.render()
 		} catch (err) {
 			console.error('Chat error:', err)
+			state.log.error(`Chat error: ${err.message}`)
 			this.chatMessages.push({ role: 'system', content: `Error: ${err.message}` })
 			this.renderChatMessages()
 		} finally {

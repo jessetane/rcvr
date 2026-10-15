@@ -144,7 +144,7 @@ class AgentNew extends HTMLElement {
 			state.url.push(`/agents/${agent.id}/test`, true)
 		} catch (err) {
 			console.error('Failed to create agent:', err)
-			state.log.alert(`Creation failed: ${err.message}`)
+			state.log.error(`Creation failed: ${err.message}`)
 			this.busy = false
 			submitBtn.disabled = false
 			submitBtn.textContent = 'Create Agent'
