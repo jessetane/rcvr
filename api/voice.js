@@ -1,11 +1,12 @@
 import crypto from 'crypto'
 import db from '../db.js'
 import { request, getAppName, resolveTemplate } from '../util.js'
-import { normalizePhone } from '../phone.js'
+import { normalizePhone, isTestPhone } from '../phone.js'
 import { getTools, getMcpServers, getAgentMcpToken } from '../mcp/index.js'
 import { getFormattedRecentHistory } from './interactions.js'
 import { notifyChange } from '../events.js'
 import { list as listNotes, formatNotesPrompt } from './notes.js'
+import { getUsage } from './agents.js'
 
 export {
 	VoiceProvider,
@@ -14,7 +15,8 @@ export {
 	getProvider,
 	getProviderMetadata,
 	setupOrMigrateAgent,
-	startWebCall
+	startWebCall,
+	handleIncomingVoiceCall
 }
 
 class VoiceProvider {
@@ -291,6 +293,16 @@ class ElevenLabsProvider extends VoiceProvider {
 				callerPhone = normalizePhone(callerPhone)
 			} catch (e) {
 				callerPhone = null
+			}
+		}
+		const isTest = isTestPhone(callerPhone) || isTestPhone(agent.phone)
+		if (!isTest) {
+			if (agent.status !== 'active') {
+				return { status: 403, error: 'Agent is not active' }
+			}
+			const usage = await getUsage(agent)
+			if (usage?.is_capped) {
+				return { status: 403, error: 'Interaction limit reached' }
 			}
 		}
 		let convId = payload.conversation_id ||
@@ -975,7 +987,7 @@ class RetellProvider extends VoiceProvider {
 		}
 	}
 
-	handleInitiation (agent, req, rawBody, payload = {}) {
+	async handleInitiation (agent, req, rawBody, payload = {}) {
 		const signature = req.headers['x-retell-signature'] || ''
 		if (!this.verifySignature(rawBody, signature)) {
 			return { status: 401, error: 'invalid signature' }
@@ -995,6 +1007,16 @@ class RetellProvider extends VoiceProvider {
 				callerPhone = normalizePhone(callerPhone)
 			} catch (e) {
 				callerPhone = null
+			}
+		}
+		const isTest = isTestPhone(callerPhone) || isTestPhone(agent.phone)
+		if (!isTest) {
+			if (agent.status !== 'active') {
+				return { status: 403, error: 'Agent is not active' }
+			}
+			const usage = await getUsage(agent)
+			if (usage?.is_capped) {
+				return { status: 403, error: 'Interaction limit reached' }
 			}
 		}
 		const convId = payload.call_id || payload.call?.call_id || `voice_${crypto.randomBytes(12).toString('hex')}`
@@ -1518,5 +1540,52 @@ async function startWebCall (agentId, { callerPhone = null, userId = null } = {}
 		caller_phone: simulatedPhone,
 		dynamic_variables: dynamicVariables
 	}
+}
+
+async function handleIncomingVoiceCall (payload = {}) {
+	const rawTo = payload.To || payload.to || ''
+	const rawFrom = payload.From || payload.from || ''
+	let agentPhone = null
+	try {
+		agentPhone = normalizePhone(rawTo)
+	} catch (e) {
+		return '<Response><Say voice="Polly.Joanna">This service is currently unavailable.</Say><Hangup/></Response>'
+	}
+	const agent = db.prepare('SELECT * FROM agents WHERE phone = ?').get(agentPhone)
+	if (!agent) {
+		return '<Response><Say voice="Polly.Joanna">This service is currently unavailable. Please check the number and try again.</Say><Hangup/></Response>'
+	}
+	const isTest = isTestPhone(rawFrom) || isTestPhone(agentPhone)
+	if (!isTest && agent.status !== 'active') {
+		console.log(`[Voice Inbound] Agent ${agent.id} is ${agent.status}. Pausing inbound call operations.`)
+		return '<Response><Say voice="Polly.Joanna">This service is currently unavailable. Please try your call again later.</Say><Hangup/></Response>'
+	}
+	if (!isTest) {
+		const usage = await getUsage(agent)
+		if (usage?.is_capped) {
+			console.log(`[Voice Inbound] Agent ${agent.id} is capped (${usage.billable_interactions}/${usage.included_interactions}). Checking graceful degradation options...`)
+			const onCallMember = db.prepare(`
+				SELECT phone, display_name FROM agent_team
+				WHERE agent_id = ? AND on_call = 1 AND phone IS NOT NULL AND phone != ''
+				LIMIT 1
+			`).get(agent.id)
+			let destinationPhone = null
+			if (onCallMember?.phone) {
+				try { destinationPhone = normalizePhone(onCallMember.phone) } catch (e) {}
+			}
+			if (!destinationPhone && agent.emergency_phone) {
+				try { destinationPhone = normalizePhone(agent.emergency_phone) } catch (e) {}
+			}
+			if (destinationPhone) {
+				console.log(`[Voice Inbound] Forwarding capped call to ${destinationPhone} (Caller ID: ${agent.phone})`)
+				return `<Response><Dial callerId="${agent.phone}">${destinationPhone}</Dial></Response>`
+			}
+			console.log(`[Voice Inbound] No on-call member or emergency phone for agent ${agent.id}. Returning unavailable message.`)
+			return '<Response><Say voice="Polly.Joanna">This service is currently unavailable. Please try your call again later.</Say><Hangup/></Response>'
+		}
+	}
+	const provider = getProvider(agent.voice_provider || 'retell')
+	const sipUri = provider?.sipUri || 'sip:sip.retellai.com;transport=tcp'
+	return `<Response><Dial><Sip>${sipUri}</Sip></Dial></Response>`
 }
 

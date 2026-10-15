@@ -309,6 +309,31 @@ const server = http.createServer(async (req, res) => {
 		}))
 	}
 
+	// POST /webhook/voice/incoming — Twilio inbound voice call gate & router
+	if (req.method === 'POST' && pathname === '/webhook/voice/incoming') {
+		console.log('[Webhook] Received POST /webhook/voice/incoming')
+		const rawBody = await readBody(req)
+		const bodyStr = rawBody.toString()
+		let payload = {}
+		try {
+			if (req.headers['content-type']?.includes('application/json')) {
+				payload = JSON.parse(bodyStr)
+			} else {
+				const params = new URLSearchParams(bodyStr)
+				for (const [k, v] of params.entries()) {
+					payload[k] = v
+				}
+			}
+		} catch (err) {
+			console.error('[Voice Inbound] Failed to parse webhook body:', err)
+			res.writeHead(400, { 'Content-Type': 'text/xml' })
+			return res.end('<Response><Say>Invalid request.</Say><Hangup/></Response>')
+		}
+		const twiml = await api.voice.handleIncomingVoiceCall(payload)
+		res.writeHead(200, { 'Content-Type': 'text/xml' })
+		return res.end(twiml)
+	}
+
 	// POST /webhook/voice/:provider — generic voice webhook
 	const matchVoiceWebhook = pathname.match(/^\/webhook\/voice\/([^\/]+)$/)
 	if (req.method === 'POST' && matchVoiceWebhook) {
