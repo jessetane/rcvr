@@ -523,44 +523,8 @@ async function remove (agentId, requestingUserId = null) {
 			console.warn(`[Delete] Warning: Failed to cancel Stripe subscription: ${err.message}`)
 		}
 	}
-	if (agent.voice_provider && agent.phone) {
-		try {
-			const provider = getProvider(agent.voice_provider)
-			await provider.deletePhoneNumber(agent.phone)
-			console.log(`[Delete] Unlinked phone ${agent.phone} from voice provider ${agent.voice_provider}`)
-		} catch (err) {}
-	}
-	if (agent.voice_provider && agent.voice_agent_id) {
-		try {
-			const provider = getProvider(agent.voice_provider)
-			if (typeof provider.deleteAgent === 'function') {
-				await provider.deleteAgent(agent.voice_agent_id, agent)
-				console.log(`[Delete] Deleted voice provider agent ${agent.voice_agent_id}`)
-			}
-		} catch (err) {
-			console.warn(`[Delete] Warning: Failed to teardown voice agent: ${err.message}`)
-		}
-	}
-	if (agent.phone || agent.twilio_phone_sid) {
-		try {
-			await releaseAgentPhone(agentId)
-			console.log(`[Delete] Released Twilio phone for agent ${agentId}`)
-		} catch (err) {
-			console.warn(`[Delete] Warning: Failed to release Twilio phone: ${err.message}`)
-		}
-	}
-	db.transaction(() => {
-		db.prepare('DELETE FROM agent_team WHERE agent_id = ?').run(agentId)
-		db.prepare('DELETE FROM notes WHERE agent_id = ?').run(agentId)
-		db.prepare('DELETE FROM agent_mcp_servers WHERE agent_id = ?').run(agentId)
-		const interactionIds = db.prepare('SELECT id FROM interactions WHERE agent_id = ?').all(agentId).map(r => r.id)
-		if (interactionIds.length > 0) {
-			db.prepare(`DELETE FROM interaction_messages WHERE interaction_id IN (${interactionIds.map(() => '?').join(',')})`).run(...interactionIds)
-			db.prepare('DELETE FROM interactions WHERE agent_id = ?').run(agentId)
-		}
-		db.prepare('DELETE FROM agents WHERE id = ?').run(agentId)
-	})()
-	console.log(`[Delete] Agent ${agentId} (${agent.name}) permanently deleted${requestingUserId ? ` by user ${requestingUserId}` : ''}`)
+	await cancelAgentPhone(agentId)
+	console.log(`[Delete] Agent ${agentId} (${agent.name}) canceled with 3-day grace period${requestingUserId ? ` by user ${requestingUserId}` : ''}`)
 	return true
 }
 

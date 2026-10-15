@@ -20,22 +20,15 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 		userId: testUserId
 	}
 
-	await t.test('GET /api/available-phone-numbers alias returns available phone numbers', async () => {
-		const res1 = await dispatchApiRequest({
+	await t.test('GET /api/phone-numbers returns available phone numbers', async () => {
+		const res = await dispatchApiRequest({
 			method: 'GET',
 			url: '/api/phone-numbers?area_code=617&limit=2',
 			...authContext
 		})
-		const res2 = await dispatchApiRequest({
-			method: 'GET',
-			url: '/api/available-phone-numbers?area_code=617&limit=2',
-			...authContext
-		})
-		assert.equal(Array.isArray(res1), true)
-		assert.equal(Array.isArray(res2), true)
-		assert.equal(res1.length, 2)
-		assert.equal(res2.length, 2)
-		assert.equal(res1[0].phone_number, res2[0].phone_number)
+		assert.equal(Array.isArray(res), true)
+		assert.equal(res.length, 2)
+		assert.ok(res[0].phone_number.startsWith('+1617'))
 	})
 
 	await t.test('POST /api/agents creates sandbox agent with default template and Retell provider', async () => {
@@ -123,7 +116,7 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 		assert.ok(portalRes.id)
 	})
 
-	await t.test('DELETE /api/agents/:agentId immediately tears down active agent, phone number, and records', async () => {
+	await t.test('DELETE /api/agents/:agentId initiates 3-day grace period cancellation while retaining records for disaster recovery', async () => {
 		const agent = await agents.create({ name: 'Delete Router Agent' }, testUserId)
 		await phone.provisionAgentPhone(agent.id, '+15559876543')
 		await agents.activateAgent(agent.id, {
@@ -164,16 +157,20 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 		})
 		assert.equal(deleteRes.ok, true)
 
-		// Verify complete database deletion
-		assert.equal(agents.get(agent.id), undefined)
-		assert.equal(db.prepare('SELECT * FROM agent_team WHERE agent_id = ?').all(agent.id).length, 0)
-		assert.equal(db.prepare('SELECT * FROM notes WHERE agent_id = ?').all(agent.id).length, 0)
-		assert.equal(db.prepare('SELECT * FROM interactions WHERE agent_id = ?').all(agent.id).length, 0)
+		// Verify 3-day grace cancellation behavior: records preserved, status canceled, phone preserved until grace expires
+		const canceledAgent = agents.get(agent.id)
+		assert.ok(canceledAgent)
+		assert.equal(canceledAgent.status, 'canceled')
+		assert.equal(canceledAgent.phone, '+15559876543')
+		assert.ok(canceledAgent.period_end)
+		assert.equal(db.prepare('SELECT * FROM agent_team WHERE agent_id = ?').all(agent.id).length, 2)
+		assert.equal(db.prepare('SELECT * FROM notes WHERE agent_id = ?').all(agent.id).length, 1)
+		assert.equal(db.prepare('SELECT * FROM interactions WHERE agent_id = ?').all(agent.id).length, 1)
 	})
 
 	await t.test('OpenAPI spec (getApiSpec & mcp://api/spec) exposes self-serve onboarding endpoints', async () => {
 		const spec = getApiSpec()
-		assert.ok(spec.paths['/api/available-phone-numbers'])
+		assert.equal(spec.paths['/api/available-phone-numbers'], undefined)
 		assert.ok(spec.paths['/api/phone-numbers'])
 		assert.ok(spec.paths['/api/agents'].post)
 		assert.ok(spec.paths['/api/agents/{agentId}/checkout'].post)
