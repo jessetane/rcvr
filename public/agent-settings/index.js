@@ -278,6 +278,7 @@ class AgentSettings extends HTMLElement {
 		const ok = await state.task(enabled ? 'Enabling overages' : 'Disabling overages', async () => {
 			await request(`/api/agents/${agentId}`, {
 				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ allow_overages: enabled })
 			})
 			return true
@@ -343,6 +344,7 @@ class AgentSettings extends HTMLElement {
 		const ok = await state.task('Opening billing portal', async () => {
 			const res = await request(`/api/agents/${agentId}/billing-portal`, {
 				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ return_path: `/agents/${agentId}/settings` })
 			})
 			const data = await res.json()
@@ -448,6 +450,7 @@ class AgentSettings extends HTMLElement {
 		const ok = await state.task('Connecting MCP server', async () => {
 			const discoverRes = await request(`/api/agents/${agentId}/mcp-servers/discover`, {
 				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ url })
 			})
 			const discovery = await discoverRes.json().catch(() => ({}))
@@ -457,6 +460,7 @@ class AgentSettings extends HTMLElement {
 			}
 			const res = await request(`/api/agents/${agentId}/mcp-servers`, {
 				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ url })
 			})
 			if (!res.ok) {
@@ -475,6 +479,13 @@ class AgentSettings extends HTMLElement {
 
 	render = () => {
 		const agentId = state.url.pathname.split('/')[2]
+		if (this.lastAgentId !== agentId) {
+			this.lastAgentId = agentId
+			this.currentAgent = null
+			this.selectedProvider = null
+			this.cachedVoiceSettings = null
+			this.stopAudioPreview()
+		}
 		const agentKey = `agent/${agentId}`
 		const membersKey = `members/${agentId}`
 		const mcpKey = `mcpServers/${agentId}`
@@ -560,13 +571,13 @@ class AgentSettings extends HTMLElement {
 		hb(this, {
 			'#agent-name': agent?.name,
 			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
-			'#name': { $attr: { value: agent?.name }},
-			'#description': { $attr: { value: agent?.description }},
-			'#phone': { $attr: { value: agent?.phone }},
-			'#emergency_phone': { $attr: { value: agent?.emergency_phone }},
-			'#first_message': { $attr: { value: agent?.first_message }},
-			'#system_prompt': agent?.system_prompt || '',
-			'#schema': schemaVal,
+			'#name': { $prop: { value: agent?.name || '' } },
+			'#description': { $prop: { value: agent?.description || '' } },
+			'#phone': { $prop: { value: agent?.phone || '' } },
+			'#emergency_phone': { $prop: { value: agent?.emergency_phone || '' } },
+			'#first_message': { $prop: { value: agent?.first_message || '' } },
+			'#system_prompt': { $prop: { value: agent?.system_prompt || '' } },
+			'#schema': { $prop: { value: schemaVal } },
 			'#timezone': {
 				$list: {
 					key: tz => tz,
@@ -684,6 +695,7 @@ class AgentSettings extends HTMLElement {
 		const ok = await state.task('Updating agent', async () => {
 			await request(`/api/agents/${agentId}`, {
 				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(form)
 			})
 			return true
