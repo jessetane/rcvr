@@ -78,7 +78,8 @@ export {
 	cancelSubscription,
 	verifyStripeSignature,
 	handleStripeWebhook,
-	formatSqliteTimestamp
+	formatSqliteTimestamp,
+	notifyAgentAdmins
 }
 
 function getSecretKey () {
@@ -611,6 +612,7 @@ async function handleStripeWebhook (event) {
 				stripe_subscription_id = COALESCE(?, stripe_subscription_id),
 				period_start = ?,
 				period_end = ?,
+				last_alert = NULL,
 				updated_at = datetime('now')
 			WHERE id = ?
 		`).run(plan, customerId, subscriptionId, periodStart, periodEnd, agent.id)

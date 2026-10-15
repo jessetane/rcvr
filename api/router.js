@@ -530,6 +530,22 @@ const routes = [
 	},
 	{
 		method: 'GET',
+		path: '/api/agents/:agentId/usage',
+		capability: 'agent:read',
+		summary: 'Get agent interaction usage and allowance',
+		description: 'Returns the current billing cycle interaction count, plan allowance, overage permissions, and cap status for the agent.',
+		handler: async ({ params }) => {
+			const usage = await agents.getUsage(params.agentId)
+			if (!usage) {
+				const err = new Error('agent not found')
+				err.status = 404
+				throw err
+			}
+			return usage
+		}
+	},
+	{
+		method: 'GET',
 		path: '/api/agents/:agentId/members',
 		capability: 'members:read',
 		summary: 'List agent team members',
