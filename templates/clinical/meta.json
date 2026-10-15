@@ -4,6 +4,7 @@
 	"category": "Healthcare",
 	"first_message": "Thank you for calling {{agent.name}} after-hours triage. What symptoms or medical concern are you experiencing?",
 	"voice_provider": "retell",
+	"voice_id": "cartesia-Cleo",
 	"voice_settings": {
 		"retell": {
 			"responsiveness": 1.0,

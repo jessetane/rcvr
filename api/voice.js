@@ -965,7 +965,7 @@ class RetellProvider extends VoiceProvider {
 			voiceSettings = options.voice_settings
 		}
 		const providerSettings = voiceSettings?.retell || {}
-		const voiceId = options.voice_id || process.env.RETELL_VOICE_ID
+		const voiceId = options.voice_id || process.env.RETELL_VOICE_ID || 'cartesia-Cleo'
 		if (voiceId) target.voice_id = voiceId
 		if (options.voice_speed !== undefined && options.voice_speed !== null) {
 			target.voice_speed = this.normalizeSpeed(options.voice_speed)

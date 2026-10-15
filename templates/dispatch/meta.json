@@ -4,6 +4,7 @@
 	"category": "Property",
 	"first_message": "Dispatch for {{agent.name}}. Are you calling about a property emergency or a routine service request?",
 	"voice_provider": "retell",
+	"voice_id": "cartesia-Cleo",
 	"voice_settings": {
 		"retell": {
 			"responsiveness": 1.0,

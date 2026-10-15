@@ -4,6 +4,7 @@
 	"category": "General",
 	"first_message": "Thanks for calling {{agent.name}}. How can I help you today?",
 	"voice_provider": "retell",
+	"voice_id": "cartesia-Cleo",
 	"voice_settings": {
 		"retell": {
 			"responsiveness": 1.0,
