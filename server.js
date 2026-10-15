@@ -562,7 +562,9 @@ const server = http.createServer(async (req, res) => {
 			})
 			return send(res, 200, result)
 		} catch (err) {
-			return send(res, err.status || 500, { error: err.message })
+			console.error(err)
+			const status = (typeof err.status === 'number' && err.status >= 400 && err.status < 600) ? err.status : ((typeof err.code === 'number' && err.code >= 400 && err.code < 600) ? err.code : 500)
+			return send(res, status, { error: err.message })
 		}
 	}
 
