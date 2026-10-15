@@ -354,6 +354,29 @@ const server = http.createServer(async (req, res) => {
 		return res.end('<Response></Response>')
 	}
 
+	// POST /webhook/stripe — Stripe billing & subscription lifecycle webhook
+	if (req.method === 'POST' && pathname === '/webhook/stripe') {
+		console.log('[Webhook] Received POST /webhook/stripe')
+		const rawBody = await readBody(req)
+		const signature = req.headers['stripe-signature'] || ''
+		if (!api.stripe.verifyStripeSignature(rawBody, signature)) {
+			return send(res, 401, { error: 'invalid signature' })
+		}
+		let event = null
+		try {
+			event = JSON.parse(rawBody.toString('utf8'))
+		} catch (err) {
+			return send(res, 400, { error: 'invalid JSON' })
+		}
+		try {
+			const result = await api.stripe.handleStripeWebhook(event)
+			return send(res, 200, result)
+		} catch (err) {
+			console.error('[Stripe Webhook] Error handling event:', err)
+			return send(res, err.status || 500, { error: err.message })
+		}
+	}
+
 	// GET /api/media/:filename — authenticated media endpoint
 	const matchMedia = pathname.match(/^\/api\/media\/([^\/]+)$/)
 	if (req.method === 'GET' && matchMedia) {
