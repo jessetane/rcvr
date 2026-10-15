@@ -22,6 +22,27 @@ export function isTestPhone (phone) {
 }
 
 /**
+ * Derives a consistent +1555XXXXXXX test phone number from a seed or client attributes.
+ * @param {string} seed - Seed string (e.g. userId, agentId, or session ID).
+ * @returns {string} E.164 formatted test phone number.
+ */
+export function generateTestPhone (seed) {
+	if (!seed) {
+		const randomDigits = Math.floor(1000000 + Math.random() * 9000000)
+		return `+1555${randomDigits}`
+	}
+	let hash = 0
+	const str = String(seed)
+	for (let i = 0; i < str.length; i++) {
+		hash = ((hash << 5) - hash) + str.charCodeAt(i)
+		hash |= 0
+	}
+	const positive = Math.abs(hash)
+	const suffix = 1000000 + (positive % 9000000)
+	return `+1555${suffix}`
+}
+
+/**
  * Normalizes a given phone number string to E.164 format.
  * Assumes US ('US') as the default country if no country code is provided.
  * @param {string} phone - The phone number string to normalize.

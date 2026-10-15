@@ -1,7 +1,7 @@
 import db from '../db.js'
 import summarize from '../summarize.js'
 import { parseDate } from '../util.js'
-import { normalizePhone } from '../phone.js'
+import { normalizePhone, isTestPhone } from '../phone.js'
 import { getProvider } from './voice.js'
 import { notifyChange } from '../events.js'
 
@@ -482,9 +482,14 @@ async function isVoiceCallActive (interaction) {
 	const agent = db.prepare('SELECT voice_agent_id, voice_provider FROM agents WHERE id = ?').get(interaction.agent_id)
 	const provider = getProvider(agent?.voice_provider || 'elevenlabs')
 	let convId = interaction.conversation_id
+	if (convId && (convId.startsWith('call_mock_') || (convId.startsWith('web_voice_') && !process.env[provider.apiKeyEnvName]))) {
+		const parsed = parseDate(interaction.created_at)
+		const startTime = parsed && !isNaN(parsed.getTime()) ? parsed.getTime() : Date.now()
+		return (Date.now() - startTime) / 1000 <= 600
+	}
 	try {
 		if (provider.id === 'elevenlabs') {
-			if (!convId || convId.startsWith('voice_')) {
+			if (!convId || convId.startsWith('voice_') || convId.startsWith('web_voice_')) {
 				if (!agent?.voice_agent_id) return false
 				const recentCalls = await provider.listCalls(agent.voice_agent_id)
 				const inProgress = recentCalls?.filter(c => c.status === 'in-progress' || c.status === 'processing') || []
@@ -492,7 +497,7 @@ async function isVoiceCallActive (interaction) {
 				for (const c of inProgress) {
 					try {
 						const details = await provider.getCall(c.conversation_id)
-						const callPhone = details?.metadata?.phone_call?.external_number || details?.user_id || details?.metadata?.client_data?.dynamic_variables?.system__caller_id
+						const callPhone = details?.metadata?.phone_call?.external_number || details?.user_id || details?.metadata?.client_data?.dynamic_variables?.system__caller_id || details?.conversation_initiation_client_data?.dynamic_variables?.caller_phone
 						let normCallPhone = callPhone
 						try { normCallPhone = normalizePhone(callPhone) } catch (e) {}
 						if (interaction.caller_phone && (callPhone === interaction.caller_phone || normCallPhone === interaction.caller_phone)) {
@@ -530,14 +535,14 @@ async function isVoiceCallActive (interaction) {
 			}
 			return callData?.status === 'in-progress' || callData?.status === 'processing'
 		} else if (provider.id === 'retell') {
-			if (!convId || convId.startsWith('voice_')) {
+			if (!convId || convId.startsWith('voice_') || convId.startsWith('web_voice_')) {
 				if (!agent?.voice_agent_id) return false
 				const recentCalls = await provider.listCalls(agent.voice_agent_id)
 				const inProgress = recentCalls?.filter(c => c.call_status === 'ongoing' || c.call_status === 'registered') || []
 				let matchedCall = null
 				for (const c of inProgress) {
 					try {
-						const callPhone = c.from_number || c.caller_phone
+						const callPhone = c.from_number || c.caller_phone || c.retell_llm_dynamic_variables?.caller_phone
 						let normCallPhone = callPhone
 						try { normCallPhone = normalizePhone(callPhone) } catch (e) {}
 						if (interaction.caller_phone && (callPhone === interaction.caller_phone || normCallPhone === interaction.caller_phone)) {
@@ -643,12 +648,15 @@ async function handlePostInteraction (data) {
 			`).get(callerPhone || rawPhone, rawPhone || callerPhone)
 		}
 	}
+	const isWebCall = raw?.call_type === 'web_call' || raw?.call?.call_type === 'web_call' || raw?.metadata?.call_type === 'web_call'
+	const isTest = isWebCall || isTestPhone(callerPhone) || isTestPhone(rawPhone)
+	const billable = isTest ? 0 : 1
 	if (!interaction) {
 		interaction = db.prepare(`
-			INSERT INTO interactions (conversation_id, agent_id, caller_phone, duration_seconds, termination_reason, channel, updated_at)
-			VALUES (?, ?, ?, ?, ?, 'voice', datetime('now'))
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, duration_seconds, termination_reason, channel, billable, updated_at)
+			VALUES (?, ?, ?, ?, ?, 'voice', ?, datetime('now'))
 			RETURNING *
-		`).get(callId, agent?.id, callerPhone, durationSeconds ?? 0, terminationReason)
+		`).get(callId, agent?.id, callerPhone, durationSeconds ?? 0, terminationReason, billable)
 	} else {
 		db.prepare(`
 			UPDATE interactions
@@ -657,12 +665,14 @@ async function handlePostInteraction (data) {
 					caller_phone = COALESCE(interactions.caller_phone, ?),
 					duration_seconds = ?,
 					termination_reason = ?,
+					billable = CASE WHEN ? = 0 THEN 0 ELSE interactions.billable END,
 					updated_at = datetime('now')
 			WHERE id = ?
-		`).run(callId, agent?.id, callerPhone, durationSeconds ?? 0, terminationReason, interaction.id)
+		`).run(callId, agent?.id, callerPhone, durationSeconds ?? 0, terminationReason, billable, interaction.id)
 		interaction.agent_id = interaction.agent_id || agent?.id
 		interaction.duration_seconds = durationSeconds ?? 0
 		interaction.caller_phone = interaction.caller_phone || callerPhone
+		if (billable === 0) interaction.billable = 0
 	}
 	const turns = normalizedTurns || []
 	if (Array.isArray(turns) && turns.length > 0) {

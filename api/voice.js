@@ -13,7 +13,8 @@ export {
 	RetellProvider,
 	getProvider,
 	getProviderMetadata,
-	setupOrMigrateAgent
+	setupOrMigrateAgent,
+	startWebCall
 }
 
 class VoiceProvider {
@@ -441,7 +442,7 @@ class ElevenLabsProvider extends VoiceProvider {
 		return {
 			callId: data.conversation_id,
 			agentId: data.agent_id || payload.agent_id || null,
-			callerPhone: data.metadata?.phone_call?.external_number || data.user_id || null,
+			callerPhone: data.metadata?.phone_call?.external_number || data.conversation_initiation_client_data?.dynamic_variables?.caller_phone || data.metadata?.client_data?.dynamic_variables?.caller_phone || data.metadata?.client_data?.dynamic_variables?.system__caller_id || data.user_id || null,
 			durationSeconds: data.metadata?.call_duration_secs ?? data.call_duration_secs ?? 0,
 			terminationReason: data.metadata?.termination_reason || null,
 			transcript: this.buildTranscript(data.transcript || []),
@@ -808,6 +809,22 @@ class ElevenLabsProvider extends VoiceProvider {
 	async getCall (callId) {
 		return await this.apiRequest(`https://api.elevenlabs.io/v1/convai/conversations/${callId}`, 'GET')
 	}
+
+	async createWebCall (agentId, options = {}) {
+		const key = process.env.ELEVENLABS_API_KEY
+		if (!key) {
+			return {
+				provider: 'elevenlabs',
+				signed_url: `wss://mock.elevenlabs.io/v1/convai/conversation?agent_id=${agentId}&mock_token=1`,
+				mock: true
+			}
+		}
+		const data = await this.apiRequest(`https://api.elevenlabs.io/v1/convai/conversation/get-signed-url?agent_id=${agentId}`, 'GET')
+		return {
+			provider: 'elevenlabs',
+			signed_url: data.signed_url
+		}
+	}
 }
 
 class RetellProvider extends VoiceProvider {
@@ -1112,7 +1129,7 @@ class RetellProvider extends VoiceProvider {
 		return {
 			callId: call.call_id,
 			agentId: call.agent_id || payload.agent_id || null,
-			callerPhone: call.from_number || null,
+			callerPhone: call.from_number || call.retell_llm_dynamic_variables?.caller_phone || call.retell_llm_dynamic_variables?.system__caller_id || call.dynamic_variables?.caller_phone || null,
 			durationSeconds: call.duration_ms != null ? call.duration_ms / 1000 : 0,
 			terminationReason: call.disconnection_reason,
 			transcript: call.transcript,
@@ -1299,6 +1316,31 @@ class RetellProvider extends VoiceProvider {
 	async getCall (callId) {
 		return await this.apiRequest(`https://api.retellai.com/v2/get-call/${callId}`, 'GET')
 	}
+
+	async createWebCall (agentId, options = {}) {
+		const key = process.env.RETELL_API_KEY
+		if (!key) {
+			const mockCallId = `call_mock_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+			return {
+				provider: 'retell',
+				call_id: mockCallId,
+				access_token: `mock_access_token_${mockCallId}`,
+				mock: true
+			}
+		}
+		const body = {
+			agent_id: agentId
+		}
+		if (options.dynamic_variables) {
+			body.retell_llm_dynamic_variables = options.dynamic_variables
+		}
+		const data = await this.apiRequest('https://api.retellai.com/v2/create-web-call', 'POST', body)
+		return {
+			provider: 'retell',
+			call_id: data.call_id,
+			access_token: data.access_token
+		}
+	}
 }
 
 const providers = {
@@ -1395,3 +1437,86 @@ async function setupOrMigrateAgent (agent, newProviderName, sipConfig) {
 	}
 	return { agentId: currentAgentId, providerName: effectiveProviderName }
 }
+
+async function startWebCall (agentId, { callerPhone = null, userId = null } = {}) {
+	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
+	if (!agent) {
+		const err = new Error('agent not found')
+		err.status = 404
+		throw err
+	}
+	const providerName = agent.voice_provider || 'retell'
+	const provider = getProvider(providerName)
+	let voiceAgentId = agent.voice_agent_id
+	if (!voiceAgentId && process.env[provider.apiKeyEnvName]) {
+		const allMembers = db.prepare(`
+			SELECT at.display_name as name, COALESCE(at.phone, '') as phone, at.email, at.description, at.on_call
+			FROM agent_team at
+			WHERE at.agent_id = ?
+		`).all(agent.id)
+		let parsedVoiceSettings = {}
+		try {
+			parsedVoiceSettings = typeof agent.voice_settings === 'string' ? JSON.parse(agent.voice_settings) : (agent.voice_settings || {})
+		} catch (e) {}
+		const setupRes = await setupOrMigrateAgent({
+			...agent,
+			voice_settings: parsedVoiceSettings,
+			all_members: allMembers,
+			on_call_members: allMembers.filter(m => m.on_call === 1)
+		}, providerName)
+		voiceAgentId = setupRes.agentId
+		db.prepare(`UPDATE agents SET voice_agent_id = ?, updated_at = datetime('now') WHERE id = ?`).run(voiceAgentId, agent.id)
+		agent.voice_agent_id = voiceAgentId
+	}
+	const { generateTestPhone, isTestPhone } = await import('../phone.js')
+	let simulatedPhone = null
+	if (callerPhone) {
+		try {
+			const norm = normalizePhone(callerPhone)
+			if (isTestPhone(norm)) simulatedPhone = norm
+		} catch (e) {}
+	}
+	if (!simulatedPhone) {
+		simulatedPhone = userId ? generateTestPhone(`${userId}:${agent.id}`) : generateTestPhone(agent.id)
+	}
+	let formattedHistory = ''
+	try {
+		formattedHistory = getFormattedRecentHistory(agent.id, simulatedPhone, { limit: 4 })
+	} catch (e) {}
+	const activeNotes = listNotes(agent.id)
+	const formattedNotes = formatNotesPrompt(activeNotes)
+	const dynamicVariables = {
+		system__caller_id: simulatedPhone,
+		caller_phone: simulatedPhone,
+		caller_id: simulatedPhone,
+		interaction_history: formattedHistory,
+		team_notes: formattedNotes
+	}
+	const result = await provider.createWebCall(voiceAgentId || agent.id, { dynamic_variables: dynamicVariables })
+	const convId = result.call_id || `web_voice_${crypto.randomBytes(12).toString('hex')}`
+	let initialInteraction = null
+	try {
+		initialInteraction = db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(convId)
+		if (!initialInteraction) {
+			initialInteraction = db.prepare(`
+				INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
+				VALUES (?, ?, ?, 'voice', 0, datetime('now'), datetime('now'))
+				RETURNING *
+			`).get(convId, agent.id, simulatedPhone)
+		}
+		notifyChange({ agentId: agent.id, interactionId: initialInteraction?.id })
+	} catch (err) {
+		console.warn('[WebCall] Could not record initial interaction:', err.message)
+	}
+	return {
+		...result,
+		id: initialInteraction?.id || null,
+		interaction_id: initialInteraction?.id || null,
+		agent_id: agent.id,
+		channel: 'voice',
+		billable: 0,
+		caller_phone: simulatedPhone,
+		dynamic_variables: dynamicVariables
+	}
+}
+

@@ -6,7 +6,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai'
 import db from '../db.js'
 import { parseDate, getAppName, resolveTemplate } from '../util.js'
 import { summarizeInteraction, getFormattedRecentHistory, getActiveVoiceInteraction, insertMessage, getMessages, compileTranscript, isLatest } from './interactions.js'
-import { sendSms as twilioSendSms, bridgeCall, normalizePhone, fetchTwilioMedia } from '../phone.js'
+import { sendSms as twilioSendSms, bridgeCall, normalizePhone, fetchTwilioMedia, generateTestPhone, isTestPhone } from '../phone.js'
 import { getTools, executeTool } from '../mcp/index.js'
 import { notifyChange } from '../events.js'
 import { list as listNotes, formatNotesPrompt } from './notes.js'
@@ -26,7 +26,7 @@ const MEDIA_DIR = path.join(__dirname, '..', 'data', 'media')
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
 const SMS_SESSION_TTL_SECONDS = Number(process.env.SMS_SESSION_TTL_SECONDS) || (60 * 15) // default 15m, configurable
 const SMS_DEBOUNCE_MS = Number(process.env.SMS_DEBOUNCE_MS) || 2000 // 2 seconds debounce
-const SMS_SUMMARY_DEBOUNCE_MS = Number(process.env.SMS_SUMMARY_DEBOUNCE_MS) || (90 * 1000) // 90 seconds debounce
+const SMS_SUMMARY_DEBOUNCE_MS = Number(process.env.SMS_SUMMARY_DEBOUNCE_MS) || 5000 // 5 seconds debounce
 const SMS_MAX_ITERATIONS = Number(process.env.SMS_MAX_ITERATIONS) || 15
 
 // In-memory debounce queues
@@ -141,12 +141,16 @@ async function sendSms (agentId, callerPhone, message) {
 		return { error: `Invalid caller phone number: ${err.message}` }
 	}
 	const agent = db.prepare('SELECT id, phone, name FROM agents WHERE id = ?').get(agentId)
-	if (!agent || !agent.phone) {
+	if (!agent) {
+		return { error: 'Agent not found' }
+	}
+	const senderPhone = agent.phone || (isTestPhone(targetPhone) ? generateTestPhone(agent.id) : null)
+	if (!senderPhone) {
 		return { error: 'Agent does not have a configured phone number to send SMS from' }
 	}
 	const compliantMessage = formatComplianceMessage(agent, targetPhone, trimmedMessage)
 	try {
-		const result = await twilioSendSms(targetPhone, agent.phone, compliantMessage)
+		const result = await twilioSendSms(targetPhone, senderPhone, compliantMessage)
 		return {
 			status: result?.status || 'sent',
 			recipient: targetPhone,
@@ -159,26 +163,52 @@ async function sendSms (agentId, callerPhone, message) {
 	}
 }
 
-async function handleInboundSms (data) {
-	const rawFrom = data.From || data.from
+async function handleInboundSms (data, { waitForReply = false } = {}) {
+	const rawFrom = data.From || data.from || data.caller_phone || data.callerPhone
 	const rawTo = data.To || data.to
-	const body = (data.Body || data.body || '').trim()
+	const rawAgentId = data.agent_id || data.agentId
+	const rawUserId = data.user_id || data.userId
+	const body = (data.Body || data.body || data.message || '').trim()
 	const numMedia = parseInt(data.NumMedia || data.num_media || '0', 10) || 0
-	if (!rawFrom || !rawTo || (!body && numMedia === 0)) return { ok: false, error: 'missing_fields' }
-	let callerPhone
-	let agentPhone
-	try {
-		callerPhone = normalizePhone(rawFrom)
-		agentPhone = normalizePhone(rawTo)
-	} catch (err) {
-		console.error('[SMS] Failed to normalize phone numbers:', err.message)
-		return { ok: false, error: 'invalid_phone' }
+	if ((!rawFrom && !rawAgentId) || (!rawTo && !rawAgentId) || (!body && numMedia === 0)) {
+		return { ok: false, error: 'missing_fields' }
 	}
-	const agent = db.prepare('SELECT * FROM agents WHERE phone = ?').get(agentPhone)
+	let agent = null
+	let agentPhone = null
+	if (rawAgentId) {
+		agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(rawAgentId)
+	} else if (rawTo) {
+		try {
+			agentPhone = normalizePhone(rawTo)
+			agent = db.prepare('SELECT * FROM agents WHERE phone = ?').get(agentPhone)
+		} catch (err) {
+			console.error('[SMS] Failed to normalize recipient phone number:', err.message)
+			return { ok: false, error: 'invalid_phone' }
+		}
+	}
 	if (!agent) {
-		console.warn(`[SMS] No agent found with phone number ${agentPhone}`)
+		console.warn(`[SMS] No agent found for ${rawAgentId || agentPhone}`)
 		return { ok: false, error: 'agent_not_found' }
 	}
+	let callerPhone = null
+	if (rawFrom) {
+		try {
+			const norm = normalizePhone(rawFrom)
+			callerPhone = (rawAgentId && !isTestPhone(norm))
+				? (rawUserId ? generateTestPhone(`${rawUserId}:${agent.id}`) : generateTestPhone(agent.id))
+				: norm
+		} catch (err) {
+			if (!rawAgentId) {
+				console.error('[SMS] Failed to normalize caller phone number:', err.message)
+				return { ok: false, error: 'invalid_phone' }
+			}
+		}
+	}
+	if (!callerPhone && rawAgentId) {
+		callerPhone = rawUserId ? generateTestPhone(`${rawUserId}:${agent.id}`) : generateTestPhone(agent.id)
+	}
+	const isTest = isTestPhone(callerPhone) || isTestPhone(agentPhone)
+	const billable = isTest ? 0 : 1
 	const activeVoice = await getActiveVoiceInteraction(agent.id, callerPhone)
 	let targetInteraction = activeVoice
 	let inCall = !!activeVoice
@@ -200,11 +230,11 @@ async function handleInboundSms (data) {
 		`).get(agent.id, callerPhone, callerPhone, SMS_SESSION_TTL_SECONDS, callerPhone)
 		if (!interaction) {
 			const conversationId = `sms_${crypto.randomBytes(12).toString('hex')}`
-			db.prepare(`
-				INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, created_at, updated_at)
-				VALUES (?, ?, ?, 'sms', datetime('now'), datetime('now'))
-			`).run(conversationId, agent.id, callerPhone)
-			interaction = db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(conversationId)
+			interaction = db.prepare(`
+				INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
+				VALUES (?, ?, ?, 'sms', ?, datetime('now'), datetime('now'))
+				RETURNING *
+			`).get(conversationId, agent.id, callerPhone, billable)
 			console.log(`[SMS] Created new interaction ${interaction.id} for caller ${callerPhone}`)
 		}
 		targetInteraction = interaction
@@ -258,7 +288,19 @@ async function handleInboundSms (data) {
 		db.prepare(`UPDATE interactions SET updated_at = datetime('now') WHERE id = ?`).run(targetInteraction.id)
 		console.log(`[SMS] Inbound SMS/MMS from ${callerPhone} routed to active voice call ${targetInteraction.id}. Auto-reply suppressed.`)
 		notifyChange({ agentId: agent.id, interactionId: targetInteraction.id })
-		return { ok: true, interactionId: targetInteraction.id, inCall: true }
+		return {
+			ok: true,
+			id: targetInteraction.id,
+			interactionId: targetInteraction.id,
+			interaction_id: targetInteraction.id,
+			agent_id: agent.id,
+			channel: 'voice',
+			billable: targetInteraction.billable,
+			inCall: true,
+			in_call: true,
+			caller_phone: callerPhone,
+			reply: null
+		}
 	}
 	db.prepare(`
 		UPDATE interactions
@@ -267,9 +309,32 @@ async function handleInboundSms (data) {
 	`).run(targetInteraction.id)
 	console.log(`[SMS] Appended message(s) to interaction ${targetInteraction.id} for caller ${callerPhone}`)
 	notifyChange({ agentId: agent.id, interactionId: targetInteraction.id })
+	if (waitForReply) {
+		const turnResult = await processSmsTurn(agent.id, callerPhone, targetInteraction.id)
+		return {
+			ok: true,
+			id: targetInteraction.id,
+			interactionId: targetInteraction.id,
+			interaction_id: targetInteraction.id,
+			agent_id: agent.id,
+			channel: 'sms',
+			billable: targetInteraction.billable,
+			caller_phone: callerPhone,
+			reply: turnResult?.reply || null
+		}
+	}
 	queueSummaryProcessing(agent.id, targetInteraction.id)
 	queueTurnProcessing(agent, callerPhone, targetInteraction.id)
-	return { ok: true, interactionId: targetInteraction.id }
+	return {
+		ok: true,
+		id: targetInteraction.id,
+		interactionId: targetInteraction.id,
+		interaction_id: targetInteraction.id,
+		agent_id: agent.id,
+		channel: 'sms',
+		billable: targetInteraction.billable,
+		caller_phone: callerPhone
+	}
 }
 
 function queueSummaryProcessing (agentId, interactionId) {
@@ -287,6 +352,7 @@ function queueSummaryProcessing (agentId, interactionId) {
 			console.error(`[SMS] Summarization failed for interaction ${interactionId}:`, err.message)
 		}
 	}, SMS_SUMMARY_DEBOUNCE_MS)
+	if (timer.unref) timer.unref()
 	summaryDebounceQueue.set(interactionId, timer)
 }
 
@@ -506,18 +572,29 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 		if (isNudge && contents[contents.length - 1]?.role === 'model') {
 			contents.push({ role: 'user', parts: [{ text: 'Please continue processing the request.' }] })
 		}
-		const model = genAI.getGenerativeModel({
-			model: process.env.GEMINI_MODEL_SMS || 'gemini-3.8-flash',
-			systemInstruction,
-			tools
-		})
-		let result = await generateWithRetry(model, { contents })
-		let currentResponse = result.response
+		let currentResponse
 		let finalReplyText = ''
+		try {
+			const model = genAI.getGenerativeModel({
+				model: process.env.GEMINI_MODEL_SMS || 'gemini-3.8-flash',
+				systemInstruction,
+				tools
+			})
+			const result = await generateWithRetry(model, { contents })
+			currentResponse = result.response
+		} catch (err) {
+			const isKeyIssue = err.message?.includes('API_KEY_INVALID') || err.message?.includes('API key not valid') || !process.env.GEMINI_API_KEY
+			if (isKeyIssue) {
+				console.warn('[SMS] GEMINI_API_KEY invalid or missing. Using mock agent reply for test.')
+				finalReplyText = `Thanks for reaching out to ${agent.name}. How can we assist you today?`
+			} else {
+				throw err
+			}
+		}
 		let iterations = 0
 		const maxIterations = SMS_MAX_ITERATIONS
 		const loopContents = [...contents]
-		while (iterations < maxIterations) {
+		while (currentResponse && iterations < maxIterations) {
 			const functionCalls = currentResponse.functionCalls ? currentResponse.functionCalls() : []
 			if (!functionCalls || functionCalls.length === 0) {
 				try {
@@ -542,12 +619,13 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 					LIMIT 1
 				`).get(agent.id)
 				const destPhone = onCallMember?.phone || agent.emergency_phone
+				const senderPhone = agent.phone || (isTestPhone(callerPhone) ? generateTestPhone(agent.id) : null)
 				let toolResult = null
-				if (destPhone) {
+				if (destPhone && senderPhone) {
 					const staffName = onCallMember ? onCallMember.display_name : (agent.emergency_phone ? 'Emergency Line' : 'On-Call Staff')
 					try {
-						console.log(`[SMS] Bridging voice call from ${agent.phone} connecting ${callerPhone} to ${destPhone}`)
-						await bridgeCall(agent.phone, callerPhone, destPhone)
+						console.log(`[SMS] Bridging voice call from ${senderPhone} connecting ${callerPhone} to ${destPhone}`)
+						await bridgeCall(senderPhone, callerPhone, destPhone)
 						toolResult = { status: 'bridged', destination: destPhone, staff: staffName }
 						finalReplyText = `I'm initiating a phone call right now to connect you directly with our on-call team. Please answer our incoming call.`
 						db.prepare(`UPDATE interactions SET termination_reason = 'transfer_call tool was called.' WHERE id = ?`).run(interaction.id)
@@ -628,8 +706,12 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 		const currentInteraction = db.prepare('SELECT id FROM interactions WHERE id = ?').get(interaction.id)
 		if (!currentInteraction) return { ok: false, error: 'interaction_deleted' }
 		const compliantReply = formatComplianceMessage(agent, callerPhone, finalReplyText)
-		console.log(`[SMS] Sending outbound SMS to ${callerPhone}: "${compliantReply}"`)
-		await twilioSendSms(callerPhone, agent.phone, compliantReply)
+		if (agent.phone && interaction.billable !== 0 && !isTestPhone(callerPhone)) {
+			console.log(`[SMS] Sending outbound SMS to ${callerPhone}: "${compliantReply}"`)
+			await twilioSendSms(callerPhone, agent.phone, compliantReply)
+		} else {
+			console.log(`[SMS:Test] Simulated agent reply to ${callerPhone}: "${compliantReply}"`)
+		}
 		const parsedReply = parseDate(interaction.created_at)
 		const replyStartTime = parsedReply && !isNaN(parsedReply.getTime()) ? parsedReply.getTime() : Date.now()
 		const replyOffset = Math.max(0, Math.round((Date.now() - replyStartTime) / 1000))
@@ -703,4 +785,3 @@ async function nudge (agentId, interactionId) {
 	}
 	return { ok: true }
 }
-

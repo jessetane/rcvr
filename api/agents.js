@@ -66,6 +66,28 @@ async function create (body = {}, userId = null) {
 			VALUES (?, ?, 'admin', ?, ?, ?)
 		`).run(agent.id, userId, user?.display_name || '', userPhone, userEmail)
 	}
+	try {
+		const provider = getProvider(voiceProvider)
+		if (process.env[provider.apiKeyEnvName]) {
+			const allMembers = db.prepare(`
+				SELECT at.display_name as name, COALESCE(at.phone, '') as phone, at.email, at.description, at.on_call
+				FROM agent_team at
+				WHERE at.agent_id = ?
+			`).all(agent.id)
+			const setupRes = await setupOrMigrateAgent({
+				...agent,
+				voice_settings: JSON.parse(voiceSettings || '{}'),
+				all_members: allMembers,
+				on_call_members: allMembers.filter(m => m.on_call === 1)
+			}, voiceProvider)
+			if (setupRes?.agentId) {
+				db.prepare(`UPDATE agents SET voice_agent_id = ?, updated_at = datetime('now') WHERE id = ?`).run(setupRes.agentId, agent.id)
+				agent.voice_agent_id = setupRes.agentId
+			}
+		}
+	} catch (err) {
+		console.warn(`[Agent] Could not auto-provision voice provider on create for ${agent.id}:`, err.message)
+	}
 	console.log(`[Agent] Created new agent ${agent.id} (${agent.name})${userId ? ` by user ${userId}` : ''}`)
 	return agent
 }
