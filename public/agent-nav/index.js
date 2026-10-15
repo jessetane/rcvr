@@ -8,6 +8,7 @@ class AgentNav extends HTMLElement {
 			<div class="row wrap centerY">
 				<a id=phone></a>
 				<a id=interactions-link>Interactions</a>
+				<a id=test-link>Test</a>
 				<a id=team-link>Team</a>
 				<a id=notes-link>Notes</a>
 				<a id=settings-link>Settings</a>
@@ -38,7 +39,8 @@ class AgentNav extends HTMLElement {
 		const isTeam = pathname === `/agents/${agentId}/team`
 		const isNotes = pathname === `/agents/${agentId}/notes`
 		const isSettings = pathname === `/agents/${agentId}/settings`
-		const isInteractions = !isTeam && !isNotes && !isSettings
+		const isTest = pathname === `/agents/${agentId}/test`
+		const isInteractions = !isTeam && !isNotes && !isSettings && !isTest
 		hb(this, {
 			'#phone': {
 				$class: { hidden: !phone },
@@ -48,6 +50,10 @@ class AgentNav extends HTMLElement {
 			'#interactions-link': {
 				$class: { bold: isInteractions },
 				$attr: { href: `/agents/${agentId}` }
+			},
+			'#test-link': {
+				$class: { bold: isTest },
+				$attr: { href: `/agents/${agentId}/test` }
 			},
 			'#team-link': {
 				$class: {

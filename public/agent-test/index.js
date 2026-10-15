@@ -1,0 +1,506 @@
+import hb from 'hyperbind'
+import state from '../state.js'
+import { request, fmtPhone } from '../util.js'
+
+class AgentTest extends HTMLElement {
+	isCalling = false
+	isMuted = false
+	testCallerPhone = null
+	testInteractionId = null
+	chatMessages = []
+	audioContext = null
+	analyser = null
+	mediaStream = null
+	scriptProcessor = null
+	animFrameId = null
+	webSocket = null
+	retellClient = null
+	nextPlayTime = 0
+	timerInterval = null
+
+	constructor () {
+		super()
+		this.render = this.render.bind(this)
+		this.drawWaveform = this.drawWaveform.bind(this)
+	}
+
+	connectedCallback () {
+		this.innerHTML = `
+			<div class="column narrow top">
+				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
+				<x-agent-nav></x-agent-nav>
+				<div class="row spread centerY wrap tight">
+					<h1>In-Browser Test</h1>
+					<div class="small muted row centerY tight wrap">
+						<span>Simulated Caller:</span>
+						<span id="caller-display" class="bold pre"></span>
+						<button id="reset-caller-btn" class="short small" type="button" title="Generate a fresh test caller number">New Caller</button>
+					</div>
+				</div>
+				<div id="voice-panel" class="test-card column">
+					<div class="row spread centerY wrap tight">
+						<div class="row centerY tight">
+							<span class="bold">Voice (Mic)</span>
+							<span id="call-status-badge" class="badge caps">Ready</span>
+							<span id="call-timer" class="small muted">00:00</span>
+						</div>
+						<div class="row centerY tight">
+							<button id="mute-btn" class="short small" type="button" disabled>Mute</button>
+							<button id="call-btn" class="positive short" type="button">Start Voice Test</button>
+						</div>
+					</div>
+					<canvas id="waveform" class="waveform-canvas" width="600" height="80"></canvas>
+					<div id="call-info" class="small muted">Connect your microphone to the live voice agent without telephony carrier charges.</div>
+				</div>
+				<div id="chat-panel" class="test-card column">
+					<div class="row spread centerY tight">
+						<div class="column tight">
+							<span class="bold">SMS (Chat)</span>
+							<div class="small muted">Test SMS conversational reasoning, live tool calls, and in-call text messages.</div>
+						</div>
+						<button id="clear-chat-btn" class="short small" type="button">Clear</button>
+					</div>
+					<div id="chat-history" class="test-chat-history column"></div>
+					<form id="chat-form" class="row tight">
+						<input id="chat-input" type="text" placeholder="Type a message to the agent..." autocomplete="off">
+						<button id="send-chat-btn" class="positive short" type="submit">Send</button>
+					</form>
+				</div>
+			</div>
+		`
+		this.initListeners()
+		this.renderChatMessages()
+		state.addEventListener('change', this.render)
+		this.render()
+	}
+
+	disconnectedCallback () {
+		state.removeEventListener('change', this.render)
+		this.stopVoiceCall()
+	}
+
+	initListeners () {
+		this.querySelector('#call-btn').onclick = () => this.toggleCall()
+		this.querySelector('#mute-btn').onclick = () => this.toggleMute()
+		this.querySelector('#reset-caller-btn').onclick = () => this.resetCaller()
+		this.querySelector('#clear-chat-btn').onclick = () => this.clearChat()
+		this.querySelector('#chat-form').onsubmit = (e) => this.handleChatSubmit(e)
+	}
+
+	resetCaller () {
+		const randomSuffix = Math.floor(1000000 + Math.random() * 9000000)
+		this.testCallerPhone = `+1555${randomSuffix}`
+		this.testInteractionId = null
+		this.chatMessages = []
+		this.renderChatMessages()
+		this.render()
+	}
+
+	clearChat () {
+		this.testInteractionId = null
+		this.chatMessages = []
+		this.renderChatMessages()
+	}
+
+	async toggleCall () {
+		if (this.isCalling) {
+			this.stopVoiceCall()
+		} else {
+			await this.startVoiceCall()
+		}
+	}
+
+	async startVoiceCall () {
+		const parts = state.url.pathname.split('/')
+		const agentId = parts[2]
+		if (!agentId) return
+		const statusBadge = this.querySelector('#call-status-badge')
+		const callBtn = this.querySelector('#call-btn')
+		const muteBtn = this.querySelector('#mute-btn')
+		statusBadge.textContent = 'Connecting...'
+		statusBadge.style.background = '#e67e22'
+		statusBadge.style.color = '#fff'
+		callBtn.disabled = true
+		try {
+			this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+			this.audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 })
+			const source = this.audioContext.createMediaStreamSource(this.mediaStream)
+			this.analyser = this.audioContext.createAnalyser()
+			this.analyser.fftSize = 256
+			source.connect(this.analyser)
+			this.drawWaveform()
+			const res = await request(`/api/agents/${agentId}/interactions`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					channel: 'voice',
+					caller_phone: this.testCallerPhone
+				})
+			})
+			if (!res.ok) {
+				const err = await res.json()
+				throw new Error(err.error || 'Failed to initiate web call')
+			}
+			const data = await res.json()
+			if (data.interaction_id) {
+				this.testInteractionId = data.interaction_id
+			}
+			if (data.caller_phone) {
+				this.testCallerPhone = data.caller_phone
+				this.render()
+			}
+			this.isCalling = true
+			if (data.provider === 'retell' && data.access_token && !data.mock) {
+				await this.connectRetellWebCall(data.access_token)
+			} else if (data.provider === 'elevenlabs' && data.signed_url && !data.mock) {
+				this.connectElevenLabsWs(data.signed_url, data.dynamic_variables, source)
+			}
+			callBtn.disabled = false
+			callBtn.textContent = 'End Call'
+			callBtn.classList.remove('positive')
+			callBtn.classList.add('negative')
+			muteBtn.disabled = false
+			statusBadge.textContent = data.mock ? 'Active (Mock)' : 'Active (Live)'
+			statusBadge.style.background = '#27ae60'
+			this.startTimer()
+		} catch (err) {
+			console.error('Failed to start voice call:', err)
+			statusBadge.textContent = 'Failed'
+			statusBadge.style.background = '#db5d5d'
+			callBtn.disabled = false
+			callBtn.textContent = 'Start Voice Test'
+			callBtn.classList.remove('negative')
+			callBtn.classList.add('positive')
+			alert(`Microphone / Call Error: ${err.message}`)
+			this.stopVoiceCall()
+		}
+	}
+
+	async connectRetellWebCall (accessToken) {
+		const mod = await import('https://esm.sh/retell-client-js-sdk@2.0.7')
+		const RetellWebClient = mod.RetellWebClient || mod.default?.RetellWebClient || mod.default
+		this.retellClient = new RetellWebClient()
+		this.retellClient.on('call_ended', () => {
+			if (this.isCalling) this.stopVoiceCall()
+		})
+		this.retellClient.on('error', (err) => {
+			console.error('[VoiceTest:Retell] Error:', err)
+			if (this.isCalling) this.stopVoiceCall()
+		})
+		await this.retellClient.startCall({
+			accessToken,
+			sampleRate: 24000
+		})
+	}
+
+	connectElevenLabsWs (url, dynamicVariables, mediaSource) {
+		try {
+			this.nextPlayTime = 0
+			this.webSocket = new WebSocket(url)
+			this.webSocket.onopen = () => {
+				console.log('[VoiceTest] Connected to ElevenLabs WebSocket')
+				if (dynamicVariables) {
+					this.webSocket.send(JSON.stringify({
+						type: 'conversation_initiation_client_data',
+						dynamic_variables: dynamicVariables
+					}))
+				}
+				if (this.audioContext && mediaSource) {
+					this.scriptProcessor = this.audioContext.createScriptProcessor(4096, 1, 1)
+					mediaSource.connect(this.scriptProcessor)
+					this.scriptProcessor.connect(this.audioContext.destination)
+					this.scriptProcessor.onaudioprocess = (e) => {
+						if (!this.isCalling || this.isMuted || this.webSocket?.readyState !== WebSocket.OPEN) return
+						const input = e.inputBuffer.getChannelData(0)
+						const pcm16 = new Int16Array(input.length)
+						for (let i = 0; i < input.length; i++) {
+							const s = Math.max(-1, Math.min(1, input[i]))
+							pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF
+						}
+						const bytes = new Uint8Array(pcm16.buffer)
+						let binary = ''
+						for (let i = 0; i < bytes.byteLength; i++) {
+							binary += String.fromCharCode(bytes[i])
+						}
+						this.webSocket.send(JSON.stringify({
+							user_audio_chunk: btoa(binary)
+						}))
+					}
+				}
+			}
+			this.webSocket.onmessage = (event) => {
+				try {
+					const msg = JSON.parse(event.data)
+					if (msg.type === 'ping' && msg.ping_event?.event_id) {
+						this.webSocket.send(JSON.stringify({
+							type: 'pong',
+							event_id: msg.ping_event.event_id
+						}))
+					} else if (msg.type === 'audio' && msg.audio_event?.audio_base_64) {
+						this.playPcmChunk(msg.audio_event.audio_base_64)
+					} else if (msg.type === 'interruption') {
+						this.nextPlayTime = this.audioContext ? this.audioContext.currentTime : 0
+					}
+				} catch (e) {}
+			}
+			this.webSocket.onclose = () => {
+				if (this.isCalling) this.stopVoiceCall()
+			}
+		} catch (e) {
+			console.warn('[VoiceTest] WebSocket connection failed:', e)
+		}
+	}
+
+	playPcmChunk (base64Audio) {
+		if (!this.audioContext) return
+		const binary = atob(base64Audio)
+		const bytes = new Uint8Array(binary.length)
+		for (let i = 0; i < binary.length; i++) {
+			bytes[i] = binary.charCodeAt(i)
+		}
+		const pcm16 = new Int16Array(bytes.buffer)
+		const float32 = new Float32Array(pcm16.length)
+		for (let i = 0; i < pcm16.length; i++) {
+			float32[i] = pcm16[i] / 32768.0
+		}
+		const audioBuffer = this.audioContext.createBuffer(1, float32.length, 16000)
+		audioBuffer.getChannelData(0).set(float32)
+		const source = this.audioContext.createBufferSource()
+		source.buffer = audioBuffer
+		source.connect(this.audioContext.destination)
+		const now = this.audioContext.currentTime
+		if (this.nextPlayTime < now) this.nextPlayTime = now
+		source.start(this.nextPlayTime)
+		this.nextPlayTime += audioBuffer.duration
+	}
+
+	stopVoiceCall () {
+		this.isCalling = false
+		this.isMuted = false
+		if (this.timerInterval) {
+			clearInterval(this.timerInterval)
+			this.timerInterval = null
+		}
+		if (this.animFrameId) {
+			cancelAnimationFrame(this.animFrameId)
+			this.animFrameId = null
+		}
+		if (this.retellClient) {
+			try { this.retellClient.stopCall() } catch (e) {}
+			this.retellClient = null
+		}
+		if (this.scriptProcessor) {
+			try { this.scriptProcessor.disconnect() } catch (e) {}
+			this.scriptProcessor = null
+		}
+		if (this.mediaStream) {
+			this.mediaStream.getTracks().forEach(track => track.stop())
+			this.mediaStream = null
+		}
+		if (this.audioContext) {
+			this.audioContext.close().catch(() => {})
+			this.audioContext = null
+		}
+		if (this.webSocket) {
+			try { this.webSocket.close() } catch (e) {}
+			this.webSocket = null
+		}
+		const statusBadge = this.querySelector('#call-status-badge')
+		const callBtn = this.querySelector('#call-btn')
+		const muteBtn = this.querySelector('#mute-btn')
+		const timer = this.querySelector('#call-timer')
+		if (statusBadge) {
+			statusBadge.textContent = 'Ended'
+			statusBadge.style.background = ''
+		}
+		if (callBtn) {
+			callBtn.disabled = false
+			callBtn.textContent = 'Start Voice Test'
+			callBtn.classList.remove('negative')
+			callBtn.classList.add('positive')
+		}
+		if (muteBtn) {
+			muteBtn.disabled = true
+			muteBtn.textContent = 'Mute'
+		}
+		if (timer) timer.textContent = '00:00'
+		this.clearWaveform()
+	}
+
+	toggleMute () {
+		if (!this.mediaStream && !this.retellClient) return
+		this.isMuted = !this.isMuted
+		if (this.mediaStream) {
+			this.mediaStream.getAudioTracks().forEach(t => { t.enabled = !this.isMuted })
+		}
+		if (this.retellClient) {
+			try {
+				if (this.isMuted) this.retellClient.mute()
+				else this.retellClient.unmute()
+			} catch (e) {}
+		}
+		const muteBtn = this.querySelector('#mute-btn')
+		muteBtn.textContent = this.isMuted ? 'Unmute' : 'Mute'
+	}
+
+	startTimer () {
+		const timerEl = this.querySelector('#call-timer')
+		let seconds = 0
+		if (this.timerInterval) clearInterval(this.timerInterval)
+		this.timerInterval = setInterval(() => {
+			seconds++
+			const mins = String(Math.floor(seconds / 60)).padStart(2, '0')
+			const secs = String(seconds % 60).padStart(2, '0')
+			if (timerEl) timerEl.textContent = `${mins}:${secs}`
+		}, 1000)
+	}
+
+	drawWaveform () {
+		const canvas = this.querySelector('#waveform')
+		if (!canvas || !this.analyser) return
+		const ctx = canvas.getContext('2d')
+		const bufferLength = this.analyser.frequencyBinCount
+		const dataArray = new Uint8Array(bufferLength)
+		const draw = () => {
+			this.animFrameId = requestAnimationFrame(draw)
+			this.analyser.getByteTimeDomainData(dataArray)
+			ctx.fillStyle = 'rgba(25, 25, 25, 0.2)'
+			ctx.fillRect(0, 0, canvas.width, canvas.height)
+			ctx.lineWidth = 2
+			ctx.strokeStyle = '#27ae60'
+			ctx.beginPath()
+			const sliceWidth = canvas.width * 1.0 / bufferLength
+			let x = 0
+			for (let i = 0; i < bufferLength; i++) {
+				const v = dataArray[i] / 128.0
+				const y = v * canvas.height / 2
+				if (i === 0) ctx.moveTo(x, y)
+				else ctx.lineTo(x, y)
+				x += sliceWidth
+			}
+			ctx.lineTo(canvas.width, canvas.height / 2)
+			ctx.stroke()
+		}
+		draw()
+	}
+
+	clearWaveform () {
+		const canvas = this.querySelector('#waveform')
+		if (!canvas) return
+		const ctx = canvas.getContext('2d')
+		ctx.clearRect(0, 0, canvas.width, canvas.height)
+	}
+
+	async handleChatSubmit (e) {
+		e.preventDefault()
+		const input = this.querySelector('#chat-input')
+		const text = input.value.trim()
+		if (!text) return
+		input.value = ''
+		const parts = state.url.pathname.split('/')
+		const agentId = parts[2]
+		if (!agentId) return
+		this.chatMessages.push({ role: 'user', content: text })
+		this.renderChatMessages()
+		const sendBtn = this.querySelector('#send-chat-btn')
+		sendBtn.disabled = true
+		try {
+			const res = await request(`/api/agents/${agentId}/interactions`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					channel: 'sms',
+					message: text,
+					caller_phone: this.testCallerPhone
+				})
+			})
+			if (!res.ok) {
+				const err = await res.json()
+				throw new Error(err.error || 'Failed to send test chat')
+			}
+			const data = await res.json()
+			if (data.interaction_id) this.testInteractionId = data.interaction_id
+			if (data.caller_phone) this.testCallerPhone = data.caller_phone
+			if (data.in_call) {
+				this.chatMessages.push({ role: 'system', content: 'Message delivered to active voice call.' })
+			} else if (data.reply) {
+				this.chatMessages.push({ role: 'agent', content: data.reply })
+			}
+			this.renderChatMessages()
+			this.render()
+		} catch (err) {
+			console.error('Chat error:', err)
+			this.chatMessages.push({ role: 'system', content: `Error: ${err.message}` })
+			this.renderChatMessages()
+		} finally {
+			sendBtn.disabled = false
+		}
+	}
+
+	renderChatMessages () {
+		const container = this.querySelector('#chat-history')
+		if (!container) return
+		container.innerHTML = ''
+		if (this.chatMessages.length === 0) {
+			const placeholder = document.createElement('div')
+			placeholder.className = 'small muted align-center'
+			placeholder.style.margin = 'auto'
+			placeholder.textContent = 'No messages yet. Say hello to start the test.'
+			container.appendChild(placeholder)
+			return
+		}
+		for (const msg of this.chatMessages) {
+			const el = document.createElement('div')
+			el.className = `test-chat-msg ${msg.role}`
+			el.textContent = msg.content
+			container.appendChild(el)
+		}
+		container.scrollTop = container.scrollHeight
+	}
+
+	render () {
+		const parts = state.url.pathname.split('/')
+		const agentId = parts[2]
+		if (!agentId) return
+		const agentKey = `agent/${agentId}`
+		const accountKey = 'account'
+		const keys = [agentKey, accountKey]
+		if (this.testInteractionId) {
+			keys.push(`interaction/${agentId}/${this.testInteractionId}`)
+		}
+		const data = state.data.load(keys, this)
+		const agent = data[agentKey]?.value
+		const account = data[accountKey]?.value
+		const userId = account?.user?.id
+		if (!this.testCallerPhone && agentId && userId) {
+			let hash = 0
+			const seed = `${userId}:${agentId}`
+			for (let i = 0; i < seed.length; i++) {
+				hash = ((hash << 5) - hash) + seed.charCodeAt(i)
+				hash |= 0
+			}
+			const suffix = 1000000 + (Math.abs(hash) % 9000000)
+			this.testCallerPhone = `+1555${suffix}`
+		}
+		if (this.testInteractionId) {
+			const interaction = data[`interaction/${agentId}/${this.testInteractionId}`]?.value
+			if (interaction && Array.isArray(interaction.messages)) {
+				const smsMessages = interaction.messages.filter(m => m.channel === 'sms' && m.type === 'text' && m.content)
+				if (smsMessages.length > 0 && smsMessages.length >= this.chatMessages.filter(m => m.role !== 'system').length) {
+					this.chatMessages = smsMessages.map(m => ({
+						role: m.role === 'user' ? 'user' : 'agent',
+						content: m.content
+					}))
+					this.renderChatMessages()
+				}
+			}
+		}
+		hb(this, {
+			'#agent-name': agent?.name || 'Agent',
+			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
+			'#caller-display': this.testCallerPhone ? fmtPhone(this.testCallerPhone) : 'Default'
+		})
+	}
+}
+
+customElements.define('x-agent-test', AgentTest)

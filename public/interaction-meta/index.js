@@ -43,6 +43,7 @@ class InteractionMeta extends HTMLElement {
 					<a id=caller class=pre></a>
 					<a id=permalink>🔗</a>
 					<div id=status class="row tight centerY">
+						<div id=test class="badge caps" title="Test Interaction" style="background:#555;color:#fff;font-weight:bold;">Test</div>
 						<div id=channel class="badge caps" title="Channel"></div>
 						<div id=resolved class="badge resolved caps" title="Resolved">Resolved</div>
 						<div id=claimed class="badge claimed caps" title="Claimed"></div>
@@ -124,8 +125,11 @@ class InteractionMeta extends HTMLElement {
 				$class: { sms: isSms, hidden: !isSms },
 				$text: 'SMS'
 			},
+			'#test': {
+				$class: { hidden: i.billable !== 0 }
+			},
 			'#status': {
-				$class: { hidden: !i.resolved_at && !i.claimed_by && !isSms }
+				$class: { hidden: !i.resolved_at && !i.claimed_by && !isSms && i.billable !== 0 }
 			},
 			'#resolved': {
 				$class: { hidden: !i.resolved_at }

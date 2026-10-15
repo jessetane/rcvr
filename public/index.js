@@ -18,6 +18,7 @@ import './agent-nav/index.js'
 import './agent-settings/index.js'
 import './agent-team/index.js'
 import './agent-notes/index.js'
+import './agent-test/index.js'
 import './not-found/index.js'
 
 class App extends HTMLElement {
@@ -54,6 +55,8 @@ class App extends HTMLElement {
 			view = 'x-agent-team'
 		} else if (pathname.match(/^\/agents\/[^\/]+\/notes$/)) {
 			view = 'x-agent-notes'
+		} else if (pathname.match(/^\/agents\/[^\/]+\/test$/)) {
+			view = 'x-agent-test'
 		} else if (pathname.match(/^\/agents\/[^\/]+$/)) {
 			view = 'x-interactions-index'
 		} else if (pathname.match(/^\/agents\/[^\/]+\/interactions\/[^\/]+$/)) {
