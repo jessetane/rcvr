@@ -2,6 +2,10 @@ x-agent-settings {
 	display: block;
 }
 
+x-agent-settings > * {
+	max-width: 640px;
+}
+
 x-agent-settings #title {
 	margin-bottom: 0.5rem;
 }
