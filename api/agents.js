@@ -92,21 +92,17 @@ async function create (body = {}, userId = null) {
 			VALUES (?, ?, 'admin', ?, ?, ?)
 		`).run(agent.id, userId, user?.display_name || '', userPhone, userEmail)
 	}
-	try {
-		const provider = getProvider(voiceProvider)
-		if (process.env[provider.apiKeyEnvName]) {
-			const enriched = enrichAgentTeam({
-				...agent,
-				voice_settings: JSON.parse(voiceSettings || '{}')
-			})
-			const setupRes = await setupOrMigrateAgent(enriched, voiceProvider)
-			if (setupRes?.agentId) {
-				db.prepare(`UPDATE agents SET voice_agent_id = ?, updated_at = datetime('now') WHERE id = ?`).run(setupRes.agentId, agent.id)
-				agent.voice_agent_id = setupRes.agentId
-			}
+	const provider = getProvider(voiceProvider)
+	if (process.env[provider.apiKeyEnvName]) {
+		const enriched = enrichAgentTeam({
+			...agent,
+			voice_settings: JSON.parse(voiceSettings || '{}')
+		})
+		const setupRes = await setupOrMigrateAgent(enriched, voiceProvider)
+		if (setupRes?.agentId) {
+			db.prepare(`UPDATE agents SET voice_agent_id = ?, updated_at = datetime('now') WHERE id = ?`).run(setupRes.agentId, agent.id)
+			agent.voice_agent_id = setupRes.agentId
 		}
-	} catch (err) {
-		console.warn(`[Agent] Could not auto-provision voice provider on create for ${agent.id}:`, err.message)
 	}
 	console.log(`[Agent] Created new agent ${agent.id} (${agent.name})${userId ? ` by user ${userId}` : ''}`)
 	return agent
