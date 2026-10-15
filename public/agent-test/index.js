@@ -212,7 +212,7 @@ class AgentTest extends HTMLElement {
 	}
 
 	async connectRetellWebCall (accessToken) {
-		const mod = await import('https://esm.sh/retell-client-js-sdk@2.0.7')
+		const mod = await import('https://esm.sh/retell-client-js-sdk@3.0.2')
 		const RetellWebClient = mod.RetellWebClient || mod.default?.RetellWebClient || mod.default
 		this.retellClient = new RetellWebClient()
 		this.retellClient.on('call_ended', () => {
