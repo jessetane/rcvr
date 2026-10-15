@@ -64,7 +64,6 @@ class AgentTest extends HTMLElement {
 						</div>
 					</div>
 					<canvas id="waveform" class="waveform-canvas" width="600" height="80"></canvas>
-					<div id="call-error" class="small bold negative hidden" style="color:var(--negative, #db5d5d); word-break:break-word;"></div>
 					<div id="call-info" class="small muted">Connect your microphone to the live voice agent without telephony carrier charges.</div>
 				</div>
 				<div id="chat-panel" class="test-card column">
@@ -151,11 +150,6 @@ class AgentTest extends HTMLElement {
 		const statusBadge = this.querySelector('#call-status-badge')
 		const callBtn = this.querySelector('#call-btn')
 		const muteBtn = this.querySelector('#mute-btn')
-		const errorEl = this.querySelector('#call-error')
-		if (errorEl) {
-			errorEl.textContent = ''
-			errorEl.classList.add('hidden')
-		}
 		statusBadge.textContent = 'Connecting...'
 		statusBadge.style.background = '#e67e22'
 		statusBadge.style.color = '#fff'
@@ -354,17 +348,6 @@ class AgentTest extends HTMLElement {
 		const callBtn = this.querySelector('#call-btn')
 		const muteBtn = this.querySelector('#mute-btn')
 		const timer = this.querySelector('#call-timer')
-		const errorEl = this.querySelector('#call-error')
-		if (errorEl) {
-			if (opts?.error) {
-				const msg = opts.error.message || String(opts.error)
-				errorEl.textContent = `Call error: ${msg}`
-				errorEl.classList.remove('hidden')
-			} else {
-				errorEl.textContent = ''
-				errorEl.classList.add('hidden')
-			}
-		}
 		if (statusBadge) {
 			if (opts?.error) {
 				statusBadge.textContent = 'Failed'
