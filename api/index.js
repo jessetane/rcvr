@@ -7,6 +7,7 @@ import * as mcp from './mcp.js'
 import * as notes from './notes.js'
 import * as router from './router.js'
 import * as templates from './templates.js'
+import * as stripe from './stripe.js'
 
 export {
 	auth,
@@ -17,5 +18,7 @@ export {
 	mcp,
 	notes,
 	router,
-	templates
+	templates,
+	stripe
 }
+

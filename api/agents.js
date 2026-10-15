@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import db from '../db.js'
-import { normalizePhone, sendSms, releaseAgentPhone } from '../phone.js'
+import { normalizePhone, sendSms, provisionAgentPhone, releaseAgentPhone } from '../phone.js'
 import { validateAndNormalizeIdentifier, sendMail, getAppName } from '../util.js'
 import { setupOrMigrateAgent, getProvider } from './voice.js'
 import { getUserByIdentifier } from './auth.js'
@@ -16,8 +16,30 @@ export {
 	updateMember,
 	removeMember,
 	syncVoiceTools,
+	activateAgent,
 	cancelAgentPhone,
 	reconcileExpiredPhones
+}
+
+function buildSipConfig (providerName) {
+	const envPrefix = (providerName || 'retell').toUpperCase()
+	return {
+		termination_uri: process.env[`${envPrefix}_SIP_TERMINATION_URI`] || 'dummy.sip.twilio.com',
+		username: process.env[`${envPrefix}_SIP_USERNAME`] || 'dummy',
+		password: process.env[`${envPrefix}_SIP_PASSWORD`] || 'dummy',
+		trunkSid: process.env[`TWILIO_${envPrefix}_TRUNK_SID`]
+	}
+}
+
+function enrichAgentTeam (agent) {
+	const allMembers = db.prepare(`
+		SELECT at.display_name as name, COALESCE(at.phone, '') as phone, at.email, at.description, at.on_call
+		FROM agent_team at
+		WHERE at.agent_id = ?
+	`).all(agent.id)
+	agent.all_members = allMembers
+	agent.on_call_members = allMembers.filter(m => m.on_call === 1)
+	return agent
 }
 
 function list (userId) {
@@ -69,17 +91,11 @@ async function create (body = {}, userId = null) {
 	try {
 		const provider = getProvider(voiceProvider)
 		if (process.env[provider.apiKeyEnvName]) {
-			const allMembers = db.prepare(`
-				SELECT at.display_name as name, COALESCE(at.phone, '') as phone, at.email, at.description, at.on_call
-				FROM agent_team at
-				WHERE at.agent_id = ?
-			`).all(agent.id)
-			const setupRes = await setupOrMigrateAgent({
+			const enriched = enrichAgentTeam({
 				...agent,
-				voice_settings: JSON.parse(voiceSettings || '{}'),
-				all_members: allMembers,
-				on_call_members: allMembers.filter(m => m.on_call === 1)
-			}, voiceProvider)
+				voice_settings: JSON.parse(voiceSettings || '{}')
+			})
+			const setupRes = await setupOrMigrateAgent(enriched, voiceProvider)
 			if (setupRes?.agentId) {
 				db.prepare(`UPDATE agents SET voice_agent_id = ?, updated_at = datetime('now') WHERE id = ?`).run(setupRes.agentId, agent.id)
 				agent.voice_agent_id = setupRes.agentId
@@ -99,7 +115,7 @@ async function update (agentId, body = {}, userId = null) {
 		err.status = 404
 		throw err
 	}
-	let { name, description, system_prompt, first_message, voice_agent_id, voice_provider, emergency_phone, schema, timezone, voice_id, voice_speed, voice_settings } = body
+	let { name, description, system_prompt, first_message, voice_agent_id, voice_provider, emergency_phone, schema, timezone, voice_id, voice_speed, voice_settings, allow_overages } = body
 	if (schema !== undefined) {
 		if (typeof schema === 'string' && schema.trim() === '') {
 			schema = '{}'
@@ -134,6 +150,7 @@ async function update (agentId, body = {}, userId = null) {
 		}
 	}
 	const normalizedSpeed = voice_speed !== undefined ? Math.max(-1, Math.min(1, Number(voice_speed) || 0)) : (agent.voice_speed ?? 0.0)
+	const nextAllowOverages = allow_overages !== undefined ? (allow_overages ? 1 : 0) : (agent.allow_overages ?? 0)
 	if (emergency_phone !== undefined && emergency_phone !== null && emergency_phone !== '') {
 		try {
 			emergency_phone = normalizePhone(emergency_phone)
@@ -145,8 +162,7 @@ async function update (agentId, body = {}, userId = null) {
 	}
 	const oldProviderName = agent.voice_provider
 	const newProviderName = voice_provider || oldProviderName
-	let currentAgentId = voice_agent_id || agent.voice_agent_id
-	const updatedAgent = {
+	const updatedAgent = enrichAgentTeam({
 		...agent,
 		name: name ?? agent.name,
 		description: description ?? agent.description,
@@ -157,27 +173,9 @@ async function update (agentId, body = {}, userId = null) {
 		voice_id: voice_id ?? agent.voice_id,
 		voice_speed: normalizedSpeed,
 		voice_settings: parsedVoiceSettings
-	}
-	const allMembers = db.prepare(`
-		SELECT at.display_name as name, COALESCE(at.phone, '') as phone, at.email, at.description, at.on_call
-		FROM agent_team at
-		JOIN users u ON at.user_id = u.id
-		WHERE at.agent_id = ?
-	`).all(agentId)
-	updatedAgent.all_members = allMembers
-	updatedAgent.on_call_members = allMembers.filter(m => m.on_call === 1)
-	const envPrefix = newProviderName.toUpperCase()
-	const trunkSid = process.env[`TWILIO_${envPrefix}_TRUNK_SID`]
-	const sipTerminationUri = process.env[`${envPrefix}_SIP_TERMINATION_URI`] || 'dummy.sip.twilio.com'
-	const sipUsername = process.env[`${envPrefix}_SIP_USERNAME`] || 'dummy'
-	const sipPassword = process.env[`${envPrefix}_SIP_PASSWORD`] || 'dummy'
-	const result = await setupOrMigrateAgent(updatedAgent, newProviderName, {
-		termination_uri: sipTerminationUri,
-		username: sipUsername,
-		password: sipPassword,
-		trunkSid
 	})
-	currentAgentId = result.agentId
+	const result = await setupOrMigrateAgent(updatedAgent, newProviderName, buildSipConfig(newProviderName))
+	const currentAgentId = result.agentId
 	db.prepare(`
 		UPDATE agents
 		SET name = ?,
@@ -192,6 +190,7 @@ async function update (agentId, body = {}, userId = null) {
 				voice_id = ?,
 				voice_speed = ?,
 				voice_settings = ?,
+				allow_overages = ?,
 				updated_at = datetime('now')
 		WHERE id = ?
 	`).run(
@@ -207,6 +206,7 @@ async function update (agentId, body = {}, userId = null) {
 		voice_id ?? agent.voice_id,
 		normalizedSpeed,
 		JSON.stringify(parsedVoiceSettings),
+		nextAllowOverages,
 		agentId
 	)
 	console.log(`[Agent] Settings updated for agent ${agentId}${userId ? ` by user ${userId}` : ''}`)
@@ -289,7 +289,6 @@ function addMember (agentId, { identifier: rawIdentifier, display_name: rawDispl
 			description = excluded.description
 	`).run(agentId, user.id, role, displayName, email || (provider === 'email' ? cleanIdentifier : ''), memberPhone, on_call ? 1 : 0, description)
 	console.log(`[Agent] Member ${cleanIdentifier} (${displayName}) added/updated in agent team ${agentId}${userId ? ` by user ${userId}` : ''}`)
-
 	const agent = db.prepare('SELECT name, phone FROM agents WHERE id = ?').get(agentId)
 	const inviter = userId ? db.prepare('SELECT display_name FROM users WHERE id = ?').get(userId) : null
 	const agentName = agent?.name || 'an agent'
@@ -297,7 +296,6 @@ function addMember (agentId, { identifier: rawIdentifier, display_name: rawDispl
 	const appUrl = (process.env.APP_URL || 'http://localhost:8080').replace(/\/$/, '')
 	const targetUrl = `${appUrl}/agents/${agentId}`
 	const inviterLabel = inviter?.display_name ? ` by ${inviter.display_name}` : ''
-
 	if (provider === 'email') {
 		sendMail({
 			to: cleanIdentifier,
@@ -309,11 +307,9 @@ function addMember (agentId, { identifier: rawIdentifier, display_name: rawDispl
 		sendSms(cleanIdentifier, agent.phone, `You've been added to ${agentName} on ${appName}${inviterLabel}. Access dashboard: ${targetUrl}`)
 			.catch(err => console.error('[Agent] Failed to send team invite SMS:', err))
 	}
-
 	if (on_call || memberPhone) {
 		syncVoiceTools(agentId).catch(err => console.error('Failed to sync agent after member add:', err))
 	}
-
 	return true
 }
 
@@ -429,18 +425,82 @@ function removeMember (agentId, targetUserId, requestingUserId = null) {
 async function syncVoiceTools (agentId) {
 	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
 	if (!agent || !agent.voice_agent_id) return
-	const allMembers = db.prepare(`
-		SELECT at.display_name as name, COALESCE(at.phone, '') as phone, at.email, at.description, at.on_call
-		FROM agent_team at
-		WHERE at.agent_id = ?
-	`).all(agentId)
-	agent.all_members = allMembers
-	agent.on_call_members = allMembers.filter(m => m.on_call === 1)
+	enrichAgentTeam(agent)
 	try {
 		await setupOrMigrateAgent(agent, agent.voice_provider)
 	} catch (err) {
 		console.error('[MCP Sync] Failed to sync agent voice tools:', err)
 	}
+}
+
+async function activateAgent (agentId, { phone = null, plan = null, allowOverages = undefined, stripeCustomerId = null, stripeSubscriptionId = null, periodStart = null, periodEnd = null } = {}) {
+	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
+	if (!agent) {
+		const err = new Error('agent not found')
+		err.status = 404
+		throw err
+	}
+	const providerName = agent.voice_provider || 'retell'
+	const sipConfig = buildSipConfig(providerName)
+	const targetPhone = phone || agent.phone
+	let provisionedPhone = agent.phone
+	let twilioPhoneSid = agent.twilio_phone_sid
+	if (targetPhone) {
+		const prov = await provisionAgentPhone(agent.id, targetPhone, { trunkSid: sipConfig.trunkSid })
+		provisionedPhone = prov.phone
+		twilioPhoneSid = prov.twilio_phone_sid
+	}
+	let parsedVoiceSettings = {}
+	try {
+		parsedVoiceSettings = typeof agent.voice_settings === 'string' ? JSON.parse(agent.voice_settings) : (agent.voice_settings || {})
+	} catch (e) {}
+	const updatedAgent = enrichAgentTeam({
+		...agent,
+		phone: provisionedPhone,
+		twilio_phone_sid: twilioPhoneSid,
+		voice_settings: parsedVoiceSettings
+	})
+	let voiceAgentId = agent.voice_agent_id
+	const provider = getProvider(providerName)
+	if (process.env[provider.apiKeyEnvName]) {
+		const setupRes = await setupOrMigrateAgent(updatedAgent, providerName, sipConfig)
+		if (setupRes?.agentId) {
+			voiceAgentId = setupRes.agentId
+		}
+	}
+	const effectiveStart = periodStart || db.prepare(`SELECT datetime('now') as now`).get().now
+	const effectiveEnd = periodEnd || db.prepare(`SELECT datetime(?, '+30 days') as end`).get(effectiveStart).end
+	const nextPlan = plan || agent.plan || 'starter'
+	const nextAllowOverages = allowOverages !== undefined ? (allowOverages ? 1 : 0) : (agent.allow_overages ?? 0)
+	const row = db.prepare(`
+		UPDATE agents
+		SET status = 'active',
+			plan = ?,
+			allow_overages = ?,
+			phone = COALESCE(?, phone),
+			twilio_phone_sid = COALESCE(?, twilio_phone_sid),
+			voice_agent_id = COALESCE(?, voice_agent_id),
+			stripe_customer_id = COALESCE(?, stripe_customer_id),
+			stripe_subscription_id = COALESCE(?, stripe_subscription_id),
+			period_start = ?,
+			period_end = ?,
+			updated_at = datetime('now')
+		WHERE id = ?
+		RETURNING *
+	`).get(
+		nextPlan,
+		nextAllowOverages,
+		provisionedPhone,
+		twilioPhoneSid,
+		voiceAgentId,
+		stripeCustomerId,
+		stripeSubscriptionId,
+		effectiveStart,
+		effectiveEnd,
+		agent.id
+	)
+	console.log(`[Activate] Activated agent ${row.id} (${row.name}) on plan=${row.plan} with phone=${row.phone || '(none)'}`)
+	return row
 }
 
 async function cancelAgentPhone (agentId) {
