@@ -60,13 +60,15 @@ function getTemplatesMap () {
 
 function listTemplates () {
 	const map = getTemplatesMap()
-	return Array.from(map.values()).map(({ id, name, description, category, first_message, voice_provider }) => ({
+	return Array.from(map.values()).map(({ id, name, description, category, first_message, voice_provider, voice_id, system_prompt }) => ({
 		id,
 		name,
 		description,
 		category,
 		first_message,
 		voice_provider,
+		voice_id,
+		system_prompt,
 		is_default: id === DEFAULT_TEMPLATE_ID
 	}))
 }
