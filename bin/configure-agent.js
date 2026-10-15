@@ -29,7 +29,7 @@ if (!agent) {
 	const templated = applyTemplate({ name: idOrName, voice_provider: providerName })
 	const res = db.prepare(`
 		INSERT INTO agents (name, description, system_prompt, first_message, schema, voice_provider, voice_settings, status)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 'draft')
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'sandbox')
 		RETURNING *
 	`).get(
 		templated.name,

@@ -36,7 +36,7 @@ db.exec(`
     voice_id                TEXT DEFAULT NULL,
     voice_speed             REAL DEFAULT 0.0,
     voice_settings          TEXT DEFAULT '{}',
-    status                  TEXT NOT NULL DEFAULT 'draft',
+    status                  TEXT NOT NULL DEFAULT 'sandbox',
     plan                    TEXT DEFAULT 'starter',
     allow_overages          INTEGER NOT NULL DEFAULT 0,
     stripe_customer_id      TEXT DEFAULT NULL,
@@ -58,7 +58,7 @@ try {
   db.exec(`UPDATE agents SET timezone = 'America/New_York' WHERE timezone IS NULL`)
 } catch (e) {}
 try {
-	db.exec(`ALTER TABLE agents ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'`)
+	db.exec(`ALTER TABLE agents ADD COLUMN status TEXT NOT NULL DEFAULT 'sandbox'`)
 } catch (e) {}
 try {
 	db.exec(`ALTER TABLE agents ADD COLUMN plan TEXT DEFAULT 'starter'`)

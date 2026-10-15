@@ -80,6 +80,7 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 		const expiredAfter = agents.get(expired.id)
 		assert.equal(expiredAfter.phone, null)
 		assert.equal(expiredAfter.twilio_phone_sid, null)
+		assert.equal(expiredAfter.status, 'sandbox')
 	})
 
 	await t.test('releaseAgentPhone manually clears phone and twilio_phone_sid', async () => {

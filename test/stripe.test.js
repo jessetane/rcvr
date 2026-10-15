@@ -96,7 +96,7 @@ test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 
 	await t.test('checkout.session.completed provisions phone number and activates agent', async () => {
 		const agent = await agents.create({ name: 'Webhook Activate Agent' })
-		assert.equal(agent.status, 'draft')
+		assert.equal(agent.status, 'sandbox')
 		assert.equal(agent.phone, null)
 		const res = await stripe.handleStripeWebhook({
 			id: 'evt_checkout_1',

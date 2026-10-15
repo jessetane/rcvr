@@ -75,7 +75,7 @@ async function create (body = {}, userId = null) {
 		INSERT INTO agents (
 			id, name, description, system_prompt, first_message, schema,
 			timezone, voice_provider, voice_settings, emergency_phone, status
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sandbox')
 		RETURNING *
 	`).get(newAgentId, name, description, systemPrompt, firstMessage, schema, timezone, voiceProvider, voiceSettings, emergencyPhone)
 	if (userId) {
@@ -553,7 +553,8 @@ async function reconcileExpiredPhones () {
 		}
 		try {
 			await releaseAgentPhone(agent.id)
-			console.log(`[Teardown] Successfully released phone for agent ${agent.id}`)
+			db.prepare(`UPDATE agents SET status = 'sandbox', updated_at = datetime('now') WHERE id = ?`).run(agent.id)
+			console.log(`[Teardown] Successfully released phone for agent ${agent.id} and transitioned to sandbox`)
 		} catch (err) {
 			console.error(`[Teardown] Failed to release phone for agent ${agent.id}:`, err.message)
 		}
@@ -589,7 +590,7 @@ async function getUsage (agentIdOrAgent) {
 	return {
 		agent_id: agent.id,
 		plan: agent.plan || 'starter',
-		status: agent.status || 'draft',
+		status: agent.status || 'sandbox',
 		allow_overages: Number(agent.allow_overages) === 1,
 		included_interactions: included,
 		billable_interactions: count,

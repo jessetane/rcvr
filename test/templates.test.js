@@ -69,7 +69,7 @@ test('Starter Templates & Self-Serve Defaults Test Suite', async (t) => {
 		}, dummyUserId)
 		assert.ok(agent.id)
 		assert.equal(agent.name, 'Downtown Dental Clinic')
-		assert.equal(agent.status, 'draft')
+		assert.equal(agent.status, 'sandbox')
 		assert.equal(agent.voice_provider, 'retell')
 		assert.ok(agent.first_message.includes('{{agent.name}}'))
 		assert.ok(agent.system_prompt.includes('{{agent.name}}'))
