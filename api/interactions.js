@@ -4,6 +4,8 @@ import { parseDate } from '../util.js'
 import { normalizePhone, isTestPhone } from '../phone.js'
 import { getProvider } from './voice.js'
 import { notifyChange } from '../events.js'
+import { getUsage, checkUsageAlerts } from './agents.js'
+import { reportMeterEvent } from './stripe.js'
 
 export {
 	list,
@@ -634,7 +636,7 @@ async function handlePostInteraction (data) {
 	}
 	console.log('post-interaction webhook received:', { callId, callerPhone, durationSeconds, voiceAgentId })
 	let interaction = callId ? db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(callId) : null
-	const agent = voiceAgentId ? db.prepare('SELECT id FROM agents WHERE voice_agent_id = ?').get(voiceAgentId) : null
+	const agent = voiceAgentId ? db.prepare('SELECT id FROM agents WHERE voice_agent_id = ? OR id = ?').get(voiceAgentId, voiceAgentId) : null
 	if (!interaction && (callerPhone || rawPhone)) {
 		if (agent?.id) {
 			interaction = db.prepare(`
@@ -657,15 +659,23 @@ async function handlePostInteraction (data) {
 			`).get(callerPhone || rawPhone, rawPhone || callerPhone)
 		}
 	}
+	const turns = normalizedTurns || []
+	const duration = durationSeconds !== undefined && durationSeconds !== null ? Math.max(0, Math.round(Number(durationSeconds) || 0)) : (interaction?.duration_seconds ?? 0)
+	const userTurns = turns.filter(t => {
+		const rawRole = (t.role || '').toLowerCase()
+		const isUser = rawRole === 'user' || rawRole === 'caller' || rawRole === 'patient'
+		return isUser && typeof t.content === 'string' && t.content.trim().length > 0
+	})
 	const isWebCall = raw?.call_type === 'web_call' || raw?.call?.call_type === 'web_call' || raw?.metadata?.call_type === 'web_call'
 	const isTest = isWebCall || isTestPhone(callerPhone) || isTestPhone(rawPhone)
-	const billable = isTest ? 0 : 1
+	const isShortCall = duration < 15 || userTurns.length === 0
+	const billable = (isTest || isShortCall) ? 0 : 1
 	if (!interaction) {
 		interaction = db.prepare(`
 			INSERT INTO interactions (conversation_id, agent_id, caller_phone, duration_seconds, termination_reason, channel, billable, updated_at)
 			VALUES (?, ?, ?, ?, ?, 'voice', ?, datetime('now'))
 			RETURNING *
-		`).get(callId, agent?.id, callerPhone, durationSeconds ?? 0, terminationReason, billable)
+		`).get(callId, agent?.id, callerPhone, duration, terminationReason, billable)
 	} else {
 		db.prepare(`
 			UPDATE interactions
@@ -677,13 +687,12 @@ async function handlePostInteraction (data) {
 					billable = CASE WHEN ? = 0 THEN 0 ELSE interactions.billable END,
 					updated_at = datetime('now')
 			WHERE id = ?
-		`).run(callId, agent?.id, callerPhone, durationSeconds ?? 0, terminationReason, billable, interaction.id)
+		`).run(callId, agent?.id, callerPhone, duration, terminationReason, billable, interaction.id)
 		interaction.agent_id = interaction.agent_id || agent?.id
-		interaction.duration_seconds = durationSeconds ?? 0
+		interaction.duration_seconds = duration
 		interaction.caller_phone = interaction.caller_phone || callerPhone
 		if (billable === 0) interaction.billable = 0
 	}
-	const turns = normalizedTurns || []
 	if (Array.isArray(turns) && turns.length > 0) {
 		db.prepare(`DELETE FROM interaction_messages WHERE interaction_id = ? AND (channel = 'voice' OR channel = 'tool' OR type = 'tool_call')`).run(interaction.id)
 		for (const t of turns) {
@@ -720,6 +729,21 @@ async function handlePostInteraction (data) {
 			} catch (err) {
 				console.error(`[Interaction] Summarization failed for interaction ${interaction.id}:`, err.message)
 			}
+		}
+	}
+	if (billable === 1 && interaction.agent_id) {
+		const agentId = interaction.agent_id
+		try {
+			await checkUsageAlerts(agentId)
+			const agentRow = db.prepare('SELECT id, allow_overages, stripe_customer_id FROM agents WHERE id = ?').get(agentId)
+			if (agentRow && agentRow.allow_overages && agentRow.stripe_customer_id) {
+				const usage = await getUsage(agentId)
+				if (usage && usage.billable_interactions > usage.included_interactions) {
+					await reportMeterEvent(agentId, { interactionId: interaction.id })
+				}
+			}
+		} catch (err) {
+			console.error('[Interaction] Usage alert/metering error:', err)
 		}
 	}
 	notifyChange({ agentId: interaction.agent_id, interactionId: interaction.id })
