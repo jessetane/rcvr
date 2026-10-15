@@ -84,5 +84,5 @@ db.prepare(`
 
 console.log('\nSuccessfully configured agent.')
 console.log(`Agent: ${agent.name}`)
-console.log(`Phone:  ${twilioNumber.phone_number}`)
+console.log(`Phone:  ${phone}`)
 console.log(`Agent:  ${agentId} (${voiceProvider})`)
