@@ -5,13 +5,14 @@ import { validateAndNormalizeIdentifier, sendMail, getAppName, escapeHtml } from
 import { setupOrMigrateAgent, getProvider } from './voice.js'
 import { getUserByIdentifier } from './auth.js'
 import { applyTemplate } from './templates.js'
-import { getPlanConfig, notifyAgentAdmins } from './stripe.js'
+import { getPlanConfig, notifyAgentAdmins, cancelSubscription } from './stripe.js'
 
 export {
 	list,
 	get,
 	create,
 	update,
+	remove as deleteAgent,
 	listMembers,
 	addMember,
 	updateMember,
@@ -505,6 +506,62 @@ async function activateAgent (agentId, { phone = null, plan = null, allowOverage
 	)
 	console.log(`[Activate] Activated agent ${row.id} (${row.name}) on plan=${row.plan} with phone=${row.phone || '(none)'}`)
 	return row
+}
+
+async function remove (agentId, requestingUserId = null) {
+	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
+	if (!agent) {
+		const err = new Error('agent not found')
+		err.status = 404
+		throw err
+	}
+	if (agent.stripe_subscription_id) {
+		try {
+			await cancelSubscription(agent.stripe_subscription_id)
+			console.log(`[Delete] Canceled Stripe subscription ${agent.stripe_subscription_id} for agent ${agentId}`)
+		} catch (err) {
+			console.warn(`[Delete] Warning: Failed to cancel Stripe subscription: ${err.message}`)
+		}
+	}
+	if (agent.voice_provider && agent.phone) {
+		try {
+			const provider = getProvider(agent.voice_provider)
+			await provider.deletePhoneNumber(agent.phone)
+			console.log(`[Delete] Unlinked phone ${agent.phone} from voice provider ${agent.voice_provider}`)
+		} catch (err) {}
+	}
+	if (agent.voice_provider && agent.voice_agent_id) {
+		try {
+			const provider = getProvider(agent.voice_provider)
+			if (typeof provider.deleteAgent === 'function') {
+				await provider.deleteAgent(agent.voice_agent_id, agent)
+				console.log(`[Delete] Deleted voice provider agent ${agent.voice_agent_id}`)
+			}
+		} catch (err) {
+			console.warn(`[Delete] Warning: Failed to teardown voice agent: ${err.message}`)
+		}
+	}
+	if (agent.phone || agent.twilio_phone_sid) {
+		try {
+			await releaseAgentPhone(agentId)
+			console.log(`[Delete] Released Twilio phone for agent ${agentId}`)
+		} catch (err) {
+			console.warn(`[Delete] Warning: Failed to release Twilio phone: ${err.message}`)
+		}
+	}
+	db.transaction(() => {
+		db.prepare('DELETE FROM agent_team WHERE agent_id = ?').run(agentId)
+		db.prepare('DELETE FROM notes WHERE agent_id = ?').run(agentId)
+		db.prepare('DELETE FROM agent_mcp_servers WHERE agent_id = ?').run(agentId)
+		const interactionIds = db.prepare('SELECT id FROM interactions WHERE agent_id = ?').all(agentId).map(r => r.id)
+		if (interactionIds.length > 0) {
+			db.prepare(`DELETE FROM interaction_messages WHERE interaction_id IN (${interactionIds.map(() => '?').join(',')})`).run(...interactionIds)
+			db.prepare('DELETE FROM interactions WHERE agent_id = ?').run(agentId)
+		}
+		db.prepare('DELETE FROM agents WHERE id = ?').run(agentId)
+	})()
+	console.log(`[Delete] Agent ${agentId} (${agent.name}) permanently deleted${requestingUserId ? ` by user ${requestingUserId}` : ''}`)
+	return true
 }
 
 async function cancelAgentPhone (agentId) {

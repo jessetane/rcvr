@@ -1,0 +1,212 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import db from '../db.js'
+import * as agents from '../api/agents.js'
+import * as stripe from '../api/stripe.js'
+import * as phone from '../phone.js'
+import * as mcp from '../api/mcp.js'
+import { dispatchApiRequest, getApiSpec } from '../api/router.js'
+import { handleMcp } from '../mcp/server.js'
+import { Readable } from 'stream'
+
+test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
+	const testUserId = 'test_user_selfserve_' + Math.random().toString(36).slice(2, 8)
+	const testSessionId = 'test_sess_selfserve_' + Math.random().toString(36).slice(2, 8)
+	db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Self-Serve API Tester')`).run(testUserId)
+	db.prepare(`INSERT INTO user_identities (user_id, provider, identifier, is_contact) VALUES (?, 'email', 'selfserve@example.com', 1)`).run(testUserId)
+	db.prepare(`INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))`).run(testSessionId, testUserId)
+	const authContext = {
+		session: { id: testSessionId, user_id: testUserId },
+		userId: testUserId
+	}
+
+	await t.test('GET /api/available-phone-numbers alias returns available phone numbers', async () => {
+		const res1 = await dispatchApiRequest({
+			method: 'GET',
+			url: '/api/phone-numbers?area_code=617&limit=2',
+			...authContext
+		})
+		const res2 = await dispatchApiRequest({
+			method: 'GET',
+			url: '/api/available-phone-numbers?area_code=617&limit=2',
+			...authContext
+		})
+		assert.equal(Array.isArray(res1), true)
+		assert.equal(Array.isArray(res2), true)
+		assert.equal(res1.length, 2)
+		assert.equal(res2.length, 2)
+		assert.equal(res1[0].phone_number, res2[0].phone_number)
+	})
+
+	await t.test('POST /api/agents creates sandbox agent with default template and Retell provider', async () => {
+		const created = await dispatchApiRequest({
+			method: 'POST',
+			url: '/api/agents',
+			body: {
+				name: 'Acme Receptionist',
+				template: 'front-desk'
+			},
+			...authContext
+		})
+		assert.ok(created.id)
+		assert.equal(created.name, 'Acme Receptionist')
+		assert.equal(created.status, 'sandbox')
+		assert.equal(created.voice_provider, 'retell')
+		assert.equal(created.phone, null)
+
+		// Verify membership was created as admin
+		const members = agents.listMembers(created.id)
+		assert.equal(members.length, 1)
+		assert.equal(members[0].id, testUserId)
+		assert.equal(members[0].role, 'admin')
+	})
+
+	await t.test('POST /api/agents/:agentId/checkout validates parameters and returns Stripe Checkout URL', async () => {
+		const agent = await agents.create({ name: 'Checkout Router Agent' }, testUserId)
+
+		// Missing phone number throws 400
+		await assert.rejects(
+			async () => dispatchApiRequest({
+				method: 'POST',
+				url: `/api/agents/${agent.id}/checkout`,
+				body: { plan: 'starter' },
+				...authContext
+			}),
+			{ status: 400, message: 'phone_number is required for checkout' }
+		)
+
+		// Valid checkout session creation
+		const checkoutRes = await dispatchApiRequest({
+			method: 'POST',
+			url: `/api/agents/${agent.id}/checkout`,
+			body: {
+				plan: 'pro',
+				phone_number: '+16172021111',
+				allow_overages: true,
+				return_path: `/agents/${agent.id}/settings`
+			},
+			...authContext
+		})
+		assert.ok(checkoutRes.url)
+		assert.ok(checkoutRes.id)
+		assert.equal(checkoutRes.metadata.agent_id, agent.id)
+		assert.equal(checkoutRes.metadata.plan, 'pro')
+		assert.equal(checkoutRes.metadata.phone_number, '+16172021111')
+	})
+
+	await t.test('POST /api/agents/:agentId/billing-portal returns Customer Portal URL for active agent', async () => {
+		const agent = await agents.create({ name: 'Portal Router Agent' }, testUserId)
+		// Before activation without stripe_customer_id, throws 400
+		await assert.rejects(
+			async () => dispatchApiRequest({
+				method: 'POST',
+				url: `/api/agents/${agent.id}/billing-portal`,
+				body: {},
+				...authContext
+			}),
+			{ status: 400, message: 'no billing account associated with this agent' }
+		)
+
+		// Activate agent with mock customer id
+		await agents.activateAgent(agent.id, {
+			phone: '+16172022222',
+			stripeCustomerId: 'cus_mock_portal_test'
+		})
+
+		const portalRes = await dispatchApiRequest({
+			method: 'POST',
+			url: `/api/agents/${agent.id}/billing-portal`,
+			body: { return_path: `/agents/${agent.id}/settings` },
+			...authContext
+		})
+		assert.ok(portalRes.url)
+		assert.ok(portalRes.id)
+	})
+
+	await t.test('DELETE /api/agents/:agentId immediately tears down active agent, phone number, and records', async () => {
+		const agent = await agents.create({ name: 'Delete Router Agent' }, testUserId)
+		await phone.provisionAgentPhone(agent.id, '+15559876543')
+		await agents.activateAgent(agent.id, {
+			phone: '+15559876543',
+			stripeCustomerId: 'cus_delete_test',
+			stripeSubscriptionId: 'sub_delete_test'
+		})
+		// Insert test interaction and note
+		db.prepare(`
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, billable)
+			VALUES (?, ?, '+15551112222', 1)
+		`).run(`conv_delete_${agent.id}`, agent.id)
+		db.prepare(`
+			INSERT INTO notes (id, agent_id, content)
+			VALUES (?, ?, 'Important agent note')
+		`).run(`note_delete_${agent.id}`, agent.id)
+
+		// Staff member cannot delete agent
+		const staffUserId = 'staff_user_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Staff Tester')`).run(staffUserId)
+		db.prepare(`INSERT INTO agent_team (agent_id, user_id, role) VALUES (?, ?, 'staff')`).run(agent.id, staffUserId)
+
+		await assert.rejects(
+			async () => dispatchApiRequest({
+				method: 'DELETE',
+				url: `/api/agents/${agent.id}`,
+				userId: staffUserId,
+				session: { user_id: staffUserId }
+			}),
+			{ status: 403 }
+		)
+
+		// Admin deletes agent
+		const deleteRes = await dispatchApiRequest({
+			method: 'DELETE',
+			url: `/api/agents/${agent.id}`,
+			...authContext
+		})
+		assert.equal(deleteRes.ok, true)
+
+		// Verify complete database deletion
+		assert.equal(agents.get(agent.id), undefined)
+		assert.equal(db.prepare('SELECT * FROM agent_team WHERE agent_id = ?').all(agent.id).length, 0)
+		assert.equal(db.prepare('SELECT * FROM notes WHERE agent_id = ?').all(agent.id).length, 0)
+		assert.equal(db.prepare('SELECT * FROM interactions WHERE agent_id = ?').all(agent.id).length, 0)
+	})
+
+	await t.test('OpenAPI spec (getApiSpec & mcp://api/spec) exposes self-serve onboarding endpoints', async () => {
+		const spec = getApiSpec()
+		assert.ok(spec.paths['/api/available-phone-numbers'])
+		assert.ok(spec.paths['/api/phone-numbers'])
+		assert.ok(spec.paths['/api/agents'].post)
+		assert.ok(spec.paths['/api/agents/{agentId}/checkout'].post)
+		assert.ok(spec.paths['/api/agents/{agentId}/billing-portal'].post)
+		assert.ok(spec.paths['/api/agents/{agentId}'].delete)
+
+		// Test reading mcp://api/spec resource via MCP protocol
+		const mcpToken = mcp.createToken({ userId: testUserId, name: 'Spec Reader' })
+		const mcpReq = Readable.from([Buffer.from(JSON.stringify({
+			jsonrpc: '2.0',
+			id: 42,
+			method: 'resources/read',
+			params: { uri: 'mcp://api/spec' }
+		}))])
+		mcpReq.method = 'POST'
+		mcpReq.headers = {}
+		let mcpStatus
+		let mcpBody = ''
+		const mcpRes = {
+			writableEnded: false,
+			writeHead (s) { mcpStatus = s },
+			end (d) {
+				this.writableEnded = true
+				mcpBody = d
+			}
+		}
+		await handleMcp(mcpReq, mcpRes, mcpToken.token)
+		assert.equal(mcpStatus, 200)
+		const parsed = JSON.parse(mcpBody)
+		assert.equal(parsed.id, 42)
+		const specContent = JSON.parse(parsed.result.contents[0].text)
+		assert.ok(specContent.paths['/api/agents/{agentId}/checkout'])
+		assert.ok(specContent.paths['/api/agents/{agentId}/billing-portal'])
+		assert.ok(specContent.paths['/api/agents/{agentId}'].delete)
+	})
+})

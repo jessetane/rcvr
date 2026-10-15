@@ -11,6 +11,7 @@ import * as mcp from './mcp.js'
 import * as voice from './voice.js'
 import * as sms from './sms.js'
 import * as templates from './templates.js'
+import * as stripe from './stripe.js'
 import { searchAvailableNumbers } from '../phone.js'
 
 export {
@@ -467,11 +468,29 @@ const routes = [
 		}
 	},
 	{
+		method: 'GET',
+		path: '/api/available-phone-numbers',
+		capability: 'user',
+		summary: 'Search available local phone numbers (alias)',
+		description: 'Searches for available local US phone numbers by area code before agent checkout or provisioning.',
+		parameters: {
+			query: {
+				area_code: { type: 'string', description: '3-digit US area code (e.g. 617, 415, 212)' },
+				limit: { type: 'integer', description: 'Maximum number of candidate numbers to return (default 10, max 30)' }
+			}
+		},
+		handler: async ({ query }) => {
+			const areaCode = query?.area_code || query?.areacode || query?.areaCode || '617'
+			const limit = query?.limit ? Number(query.limit) : 10
+			return searchAvailableNumbers(areaCode, { limit })
+		}
+	},
+	{
 		method: 'POST',
 		path: '/api/agents',
 		capability: 'user',
 		summary: 'Create new agent',
-		description: 'Creates a new draft agent with defaults or from a selected starter template.',
+		description: 'Creates a new sandbox agent with defaults or from a selected starter template.',
 		parameters: {
 			body: {
 				type: 'object',
@@ -526,6 +545,72 @@ const routes = [
 		handler: async ({ params, body, userId }) => {
 			await agents.update(params.agentId, body, userId)
 			return { ok: true }
+		}
+	},
+	{
+		method: 'DELETE',
+		path: '/api/agents/:agentId',
+		capability: 'agent:billing',
+		summary: 'Delete agent and release resources',
+		description: 'Permanently deletes an agent, cancels its Stripe subscription, releases its Twilio phone number, and tears down the voice provider agent.',
+		handler: async ({ params, userId }) => {
+			await agents.deleteAgent(params.agentId, userId)
+			return { ok: true }
+		}
+	},
+	{
+		method: 'POST',
+		path: '/api/agents/:agentId/checkout',
+		capability: 'agent:billing',
+		summary: 'Create Stripe Checkout session for agent subscription',
+		description: 'Creates a Stripe Checkout Session to subscribe the agent to Starter, Pro, or Business plan with a selected phone number.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['phone_number'],
+				properties: {
+					plan: { type: 'string', enum: ['starter', 'pro', 'business'], default: 'starter', description: 'Subscription tier' },
+					phone_number: { type: 'string', description: 'Selected E.164 phone number to purchase on successful checkout' },
+					allow_overages: { type: 'boolean', description: 'Whether to allow metered overages beyond included quota' },
+					return_path: { type: 'string', description: 'Optional relative path to return to after checkout' }
+				}
+			}
+		},
+		handler: async ({ params, body, userId, req }) => {
+			const plan = body?.plan || 'starter'
+			const phoneNumber = body?.phone_number || body?.phoneNumber || null
+			const allowOverages = body?.allow_overages !== undefined ? Boolean(body.allow_overages) : (body?.allowOverages !== undefined ? Boolean(body.allowOverages) : undefined)
+			const returnPath = body?.return_path || body?.returnPath || null
+			return stripe.createCheckoutSession(params.agentId, {
+				plan,
+				phoneNumber,
+				allowOverages,
+				userId,
+				returnPath,
+				req
+			})
+		}
+	},
+	{
+		method: 'POST',
+		path: '/api/agents/:agentId/billing-portal',
+		capability: 'agent:billing',
+		summary: 'Create Stripe Customer Portal session',
+		description: 'Generates a Stripe Customer Portal session URL for managing payment methods and invoices.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					return_path: { type: 'string', description: 'Optional relative path to return to from portal' }
+				}
+			}
+		},
+		handler: async ({ params, body, req }) => {
+			const returnPath = body?.return_path || body?.returnPath || null
+			return stripe.createPortalSession(params.agentId, {
+				returnPath,
+				req
+			})
 		}
 	},
 	{
