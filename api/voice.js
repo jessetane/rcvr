@@ -1370,13 +1370,13 @@ const providers = {
 	retell: new RetellProvider()
 }
 
-function getProvider (name = 'elevenlabs') {
+function getProvider (name = 'retell') {
 	const provider = providers[name.toLowerCase()]
 	if (!provider) throw new Error(`Unknown voice provider: ${name}`)
 	return provider
 }
 
-async function getProviderMetadata (name = 'elevenlabs') {
+async function getProviderMetadata (name = 'retell') {
 	const provider = getProvider(name)
 	let voices = []
 	try {
@@ -1394,7 +1394,7 @@ async function getProviderMetadata (name = 'elevenlabs') {
 
 async function setupOrMigrateAgent (agent, newProviderName, sipConfig) {
 	const oldProviderName = agent.voice_provider
-	const effectiveProviderName = newProviderName || oldProviderName || 'elevenlabs'
+	const effectiveProviderName = newProviderName || oldProviderName || 'retell'
 	const providerChanged = newProviderName && newProviderName !== oldProviderName
 	const newProvider = getProvider(effectiveProviderName)
 	let currentAgentId = agent.voice_agent_id

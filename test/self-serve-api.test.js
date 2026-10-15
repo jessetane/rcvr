@@ -20,6 +20,17 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 		userId: testUserId
 	}
 
+	await t.test('GET /api/plans returns pricing catalog', async () => {
+		const plans = await dispatchApiRequest({
+			method: 'GET',
+			url: '/api/plans',
+			...authContext
+		})
+		assert.equal(Array.isArray(plans), true)
+		assert.equal(plans.length, 3)
+		assert.deepEqual(plans.map(p => p.id), ['starter', 'pro', 'business'])
+	})
+
 	await t.test('GET /api/phone-numbers returns available phone numbers', async () => {
 		const res = await dispatchApiRequest({
 			method: 'GET',

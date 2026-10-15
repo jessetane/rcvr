@@ -491,7 +491,7 @@ function compileTranscript (messages = []) {
 async function isVoiceCallActive (interaction) {
 	if (!interaction || interaction.duration_seconds != null) return false
 	const agent = db.prepare('SELECT voice_agent_id, voice_provider FROM agents WHERE id = ?').get(interaction.agent_id)
-	const provider = getProvider(agent?.voice_provider || 'elevenlabs')
+	const provider = getProvider(agent?.voice_provider || 'retell')
 	let convId = interaction.conversation_id
 	if (convId && (convId.startsWith('call_mock_') || (convId.startsWith('web_voice_') && !process.env[provider.apiKeyEnvName]))) {
 		const parsed = parseDate(interaction.created_at)

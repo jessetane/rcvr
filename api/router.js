@@ -820,10 +820,18 @@ const routes = [
 	},
 	{
 		method: 'GET',
+		path: '/api/plans',
+		capability: 'public',
+		summary: 'List subscription plans and pricing',
+		description: 'Returns available subscription tiers, monthly prices, included interaction quotas, and overage rates.',
+		handler: async () => stripe.getCatalog()
+	},
+	{
+		method: 'GET',
 		path: '/api/voice/providers/:provider',
 		capability: 'voice:read',
 		summary: 'Get voice provider metadata',
-		description: 'Lists available voices and schema for a voice provider (e.g. elevenlabs, retell).',
+		description: 'Lists available voices and schema for a voice provider (defaults to retell).',
 		handler: async ({ params }) => voice.getProviderMetadata(params.provider)
 	},
 	{
