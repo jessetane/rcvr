@@ -43,7 +43,7 @@ class InteractionMeta extends HTMLElement {
 					<a id=caller class=pre></a>
 					<a id=permalink>🔗</a>
 					<div id=status class="row tight centerY">
-						<div id=test class="badge caps" title="Test Interaction" style="background:#555;color:#fff;font-weight:bold;">Test</div>
+						<div id=test class="badge test caps" title="Test Interaction">Test</div>
 						<div id=channel class="badge caps" title="Channel"></div>
 						<div id=resolved class="badge resolved caps" title="Resolved">Resolved</div>
 						<div id=claimed class="badge claimed caps" title="Claimed"></div>

@@ -577,6 +577,12 @@ img {
 	border-color: #0d6efd40;
 }
 
+.badge.test {
+	background-color: #555;
+	color: #fff;
+	border-color: #555;
+}
+
 .anchor {
 	scroll-margin-top: 100px;
 }

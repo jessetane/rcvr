@@ -139,6 +139,22 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		const activeSmsList = await interactions.listActiveSms(agent.id, res.caller_phone)
 		assert.equal(activeSmsList.count, 1)
 		assert.equal(activeSmsList.messages[0].text, 'Here is my intake code: 12345')
+		await dispatchApiRequest({
+			method: 'PATCH',
+			url: `/api/agents/${agent.id}/interactions/${voiceCall.interaction_id}`,
+			session: { id: testSessionId, user_id: testUserId },
+			userId: testUserId,
+			body: { duration_seconds: 12 }
+		})
+		const postCallSms = await dispatchApiRequest({
+			method: 'POST',
+			url: `/api/agents/${agent.id}/interactions`,
+			session: { id: testSessionId, user_id: testUserId },
+			userId: testUserId,
+			body: { channel: 'sms', message: 'Following up after the call', caller_phone: res.caller_phone }
+		})
+		assert.ok(!postCallSms.in_call)
+		assert.equal(postCallSms.channel, 'sms')
 	})
 
 	await t.test('handlePostInteraction marks web_call and test numbers as billable = 0 and resolves dynamic_variables caller_phone', async () => {

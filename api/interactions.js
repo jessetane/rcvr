@@ -121,7 +121,16 @@ function update (agentId, interactionId, data = {}, userId = null) {
 		updates.push("extracted_data = json_patch(COALESCE(NULLIF(extracted_data, ''), '{}'), ?)")
 		values.push(JSON.stringify(data.extracted_data))
 	}
+	if (data.duration_seconds !== undefined) {
+		updates.push('duration_seconds = ?')
+		values.push(data.duration_seconds === null ? null : Math.max(0, Math.round(Number(data.duration_seconds) || 0)))
+	}
+	if (data.termination_reason !== undefined) {
+		updates.push('termination_reason = ?')
+		values.push(data.termination_reason)
+	}
 	if (updates.length > 0) {
+		updates.push("updated_at = datetime('now')")
 		values.push(interactionId, agentId)
 		db.prepare(`
 			UPDATE interactions SET ${updates.join(', ')} WHERE id = ? AND agent_id = ?

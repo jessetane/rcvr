@@ -3,10 +3,13 @@ import state from '../state.js'
 import { request, fmtPhone } from '../util.js'
 
 class AgentTest extends HTMLElement {
+	agentId = null
 	isCalling = false
 	isMuted = false
 	testCallerPhone = null
 	testInteractionId = null
+	voiceInteractionId = null
+	callStartTime = null
 	chatMessages = []
 	audioContext = null
 	analyser = null
@@ -144,12 +147,14 @@ class AgentTest extends HTMLElement {
 			const data = await res.json()
 			if (data.interaction_id) {
 				this.testInteractionId = data.interaction_id
+				this.voiceInteractionId = data.interaction_id
 			}
 			if (data.caller_phone) {
 				this.testCallerPhone = data.caller_phone
 				this.render()
 			}
 			this.isCalling = true
+			this.callStartTime = Date.now()
 			if (data.provider === 'retell' && data.access_token && !data.mock) {
 				await this.connectRetellWebCall(data.access_token)
 			} else if (data.provider === 'elevenlabs' && data.signed_url && !data.mock) {
@@ -275,8 +280,20 @@ class AgentTest extends HTMLElement {
 	}
 
 	stopVoiceCall () {
+		const activeVoiceId = this.voiceInteractionId
+		const activeAgentId = this.agentId || state.url.pathname.split('/')[2]
+		const durationSeconds = this.callStartTime ? Math.max(1, Math.round((Date.now() - this.callStartTime) / 1000)) : 0
+		this.voiceInteractionId = null
+		this.callStartTime = null
 		this.isCalling = false
 		this.isMuted = false
+		if (activeVoiceId && activeAgentId) {
+			request(`/api/agents/${activeAgentId}/interactions/${activeVoiceId}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ duration_seconds: durationSeconds })
+			}).catch(() => {})
+		}
 		if (this.timerInterval) {
 			clearInterval(this.timerInterval)
 			this.timerInterval = null
@@ -462,6 +479,14 @@ class AgentTest extends HTMLElement {
 		const parts = state.url.pathname.split('/')
 		const agentId = parts[2]
 		if (!agentId) return
+		if (this.agentId !== agentId) {
+			if (this.isCalling) this.stopVoiceCall()
+			this.agentId = agentId
+			this.testCallerPhone = null
+			this.testInteractionId = null
+			this.chatMessages = []
+			this.renderChatMessages()
+		}
 		const agentKey = `agent/${agentId}`
 		const accountKey = 'account'
 		const keys = [agentKey, accountKey]
