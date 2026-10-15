@@ -10,6 +10,8 @@ import { sendSms as twilioSendSms, bridgeCall, normalizePhone, fetchTwilioMedia,
 import { getTools, executeTool } from '../mcp/index.js'
 import { notifyChange } from '../events.js'
 import { list as listNotes, formatNotesPrompt } from './notes.js'
+import { getUsage, checkUsageAlerts } from './agents.js'
+import { reportMeterEvent } from './stripe.js'
 
 export {
 	sendSms,
@@ -17,6 +19,7 @@ export {
 	describeImage,
 	formatComplianceMessage,
 	hasSentComplianceDisclosure,
+	sendCourteousUnavailableSms,
 	nudge
 }
 
@@ -163,6 +166,54 @@ async function sendSms (agentId, callerPhone, message) {
 	}
 }
 
+async function sendCourteousUnavailableSms (agent, callerPhone) {
+	if (!agent || !agent.phone || !callerPhone) return false
+	const recentReply = db.prepare(`
+		SELECT 1
+		FROM interaction_messages im
+		JOIN interactions i ON im.interaction_id = i.id
+		WHERE i.agent_id = ?
+			AND i.caller_phone = ?
+			AND im.role = 'agent'
+			AND im.created_at >= datetime('now', '-24 hours')
+		LIMIT 1
+	`).get(agent.id, callerPhone)
+	if (recentReply) {
+		console.log(`[SMS] Courtesy notice already sent to ${callerPhone} in last 24 hours. Suppressing repeat notice.`)
+		return false
+	}
+	const message = 'This service is temporarily unavailable. Please try your call or message again later.'
+	const compliant = formatComplianceMessage(agent, callerPhone, message)
+	let interaction = db.prepare(`
+		SELECT * FROM interactions
+		WHERE agent_id = ? AND caller_phone = ? AND channel = 'sms'
+		ORDER BY created_at DESC LIMIT 1
+	`).get(agent.id, callerPhone)
+	if (!interaction) {
+		const conversationId = `sms_${crypto.randomBytes(12).toString('hex')}`
+		interaction = db.prepare(`
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
+			VALUES (?, ?, ?, 'sms', 0, datetime('now'), datetime('now'))
+			RETURNING *
+		`).get(conversationId, agent.id, callerPhone)
+	}
+	insertMessage({
+		interaction_id: interaction.id,
+		channel: 'sms',
+		role: 'agent',
+		type: 'text',
+		content: compliant
+	})
+	notifyChange({ agentId: agent.id, interactionId: interaction.id })
+	try {
+		await twilioSendSms(callerPhone, agent.phone, compliant)
+		return true
+	} catch (err) {
+		console.warn(`[SMS] Failed to send courtesy notice to ${callerPhone}:`, err.message)
+		return false
+	}
+}
+
 async function handleInboundSms (data, { waitForReply = false } = {}) {
 	const rawFrom = data.From || data.from || data.caller_phone || data.callerPhone
 	const rawTo = data.To || data.to
@@ -207,8 +258,21 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 	if (!callerPhone && rawAgentId) {
 		callerPhone = rawUserId ? generateTestPhone(`${rawUserId}:${agent.id}`) : generateTestPhone(agent.id)
 	}
-	const isTest = isTestPhone(callerPhone) || isTestPhone(agentPhone)
-	const billable = isTest ? 0 : 1
+	const isTestSession = Boolean(rawAgentId) || isTestPhone(callerPhone) || isTestPhone(agentPhone)
+	const billable = isTestSession ? 0 : 1
+	if (!isTestSession) {
+		if (agent.status !== 'active') {
+			console.log(`[SMS] Agent ${agent.id} is ${agent.status}. Pausing inbound SMS operations.`)
+			await sendCourteousUnavailableSms(agent, callerPhone)
+			return { ok: false, error: 'agent_inactive', status: agent.status }
+		}
+		const usage = await getUsage(agent)
+		if (usage?.is_capped) {
+			console.log(`[SMS] Agent ${agent.id} has reached interaction limit (${usage.billable_interactions}/${usage.included_interactions}). Suppressing SMS.`)
+			await sendCourteousUnavailableSms(agent, callerPhone)
+			return { ok: false, error: 'cap_reached', limit: usage.included_interactions }
+		}
+	}
 	const activeVoice = await getActiveVoiceInteraction(agent.id, callerPhone)
 	let targetInteraction = activeVoice
 	let inCall = !!activeVoice
@@ -236,6 +300,14 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 				RETURNING *
 			`).get(conversationId, agent.id, callerPhone, billable)
 			console.log(`[SMS] Created new interaction ${interaction.id} for caller ${callerPhone}`)
+			if (billable === 1) {
+				checkUsageAlerts(agent.id).catch(err => console.error('[SMS] Usage alert error:', err))
+				getUsage(agent).then(u => {
+					if (u && u.billable_interactions > u.included_interactions && agent.allow_overages && agent.stripe_customer_id) {
+						reportMeterEvent(agent.id, { interactionId: interaction.id }).catch(err => console.error('[SMS] Meter report error:', err))
+					}
+				}).catch(e => {})
+			}
 		}
 		targetInteraction = interaction
 	}
