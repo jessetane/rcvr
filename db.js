@@ -44,6 +44,7 @@ db.exec(`
     period_start            TEXT DEFAULT NULL,
     period_end              TEXT DEFAULT NULL,
     twilio_phone_sid        TEXT DEFAULT NULL,
+    last_alert              REAL DEFAULT NULL,
     created_at              TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at              TEXT NOT NULL DEFAULT (datetime('now'))
   )
@@ -79,6 +80,9 @@ try {
 } catch (e) {}
 try {
 	db.exec(`ALTER TABLE agents ADD COLUMN twilio_phone_sid TEXT DEFAULT NULL`)
+} catch (e) {}
+try {
+	db.exec(`ALTER TABLE agents ADD COLUMN last_alert REAL DEFAULT NULL`)
 } catch (e) {}
 
 db.exec(`
