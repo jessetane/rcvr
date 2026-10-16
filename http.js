@@ -7,6 +7,7 @@ import * as agents from './agents.js'
 import * as sms from './sms.js'
 import * as voice from './voice.js'
 import * as interactions from './interactions.js'
+import * as stripe from './stripe.js'
 import { dispatchMcpRpc } from './mcp.js'
 import { getProtectedResourceMetadata, getAuthServerMetadata } from './oauth.js'
 import {
@@ -632,7 +633,7 @@ async function handleHttpRequest (req, res) {
 		}
 		const rawBody = await readBody(req)
 		const signature = req.headers['stripe-signature'] || ''
-		if (!api.stripe.verifyStripeSignature(rawBody, signature)) {
+		if (!stripe.verifyStripeSignature(rawBody, signature)) {
 			return send(res, 401, { error: 'invalid signature' })
 		}
 		let event = null
@@ -642,7 +643,7 @@ async function handleHttpRequest (req, res) {
 			return send(res, 400, { error: 'invalid JSON' })
 		}
 		try {
-			const result = await api.stripe.handleStripeWebhook(event)
+			const result = await stripe.handleStripeWebhook(event)
 			return send(res, 200, result)
 		} catch (err) {
 			console.error('[Stripe Webhook] Error handling event:', err)
