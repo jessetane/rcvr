@@ -15,7 +15,7 @@ class ActivationModal extends Modal {
 	connectedCallback () {
 		super.connectedCallback()
 		this.agentId = this.agentId || state.url.pathname.split('/')[2]
-		const agentData = state.data.cacheSource.get(`agent/${this.agentId}`)?.value
+		const agentData = state.data.get(`agent/${this.agentId}`)
 		if (agentData) this.agent = agentData
 		this.renderModal()
 		this.loadInitialData()

@@ -5,7 +5,36 @@ class DataLoader extends EventTarget {
 
 	constructor (opts = {}) {
 		super()
-		Object.assign(this.sources, opts.sources || {})
+		let scheduled = false
+		const pendingUpdates = new Set()
+		const flushUpdates = () => {
+			scheduled = false
+			const targets = Array.from(pendingUpdates)
+			pendingUpdates.clear()
+			for (const target of targets) {
+				if (target.requestUpdate) {
+					target.requestUpdate()
+				} else if (target.change) {
+					target.change()
+				} else if (target.render) {
+					target.render()
+				}
+			}
+			this.dispatchEvent(new Event('change'))
+		}
+
+		this.scheduleUpdate = (target) => {
+			if (target) pendingUpdates.add(target)
+			if (!scheduled) {
+				scheduled = true
+				queueMicrotask(flushUpdates)
+			}
+		}
+	}
+
+	get (name) {
+		const cached = this.cacheSource.get(name)
+		return cached?.value
 	}
 
 	load () {
@@ -46,14 +75,7 @@ class DataLoader extends EventTarget {
 				result.error = err
 			}).finally(() => {
 				result.loading = false
-				if (cacheKey.requestUpdate) {
-					cacheKey.requestUpdate()
-				} else if (cacheKey.change) {
-					cacheKey.change()
-				} else if (cacheKey.render) {
-					cacheKey.render()
-				}
-				this.dispatchEvent(new Event('change'))
+				this.scheduleUpdate(cacheKey)
 			})
 		}
 		return cacheUser
@@ -97,6 +119,14 @@ class DataLoader extends EventTarget {
 			}
 		} else {
 			this.cacheSource = new Map()
+		}
+	}
+
+	invalidatePrefix (prefix) {
+		for (const key of this.cacheSource.keys()) {
+			if (key === prefix || key.startsWith(prefix.endsWith('/') ? prefix : prefix + '/')) {
+				this.cacheSource.delete(key)
+			}
 		}
 	}
 }

@@ -139,19 +139,14 @@ state.rpc = new WebSocketRpc({
 			} else if (agentId && interactionId) {
 				state.data.invalidate([`interactions/${agentId}`, `interaction/${agentId}/${interactionId}`, `usage/${agentId}`])
 			} else if (agentId) {
-				state.data.invalidate(['agents', `agent/${agentId}`, `usage/${agentId}`, `notes/${agentId}`])
-				for (const key of state.data.cacheSource.keys()) {
-					if (key === `interactions/${agentId}` || key.startsWith(`interaction/${agentId}/`)) {
-						state.data.cacheSource.delete(key)
-					}
-				}
+				state.data.invalidate(['agents', `agent/${agentId}`, `usage/${agentId}`, `notes/${agentId}`, `interactions/${agentId}`])
+				state.data.invalidatePrefix(`interaction/${agentId}`)
 			} else {
 				state.data.invalidate('agents')
-				for (const key of state.data.cacheSource.keys()) {
-					if (key.startsWith('interaction') || key.startsWith('notes') || key.startsWith('agent/') || key.startsWith('usage/')) {
-						state.data.cacheSource.delete(key)
-					}
-				}
+				state.data.invalidatePrefix('interaction')
+				state.data.invalidatePrefix('notes')
+				state.data.invalidatePrefix('agent')
+				state.data.invalidatePrefix('usage')
 			}
 			state.change()
 		}
