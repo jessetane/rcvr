@@ -1,73 +1,110 @@
-import crypto from 'crypto'
-import { getAppName } from '../util.js'
+import RpcEngine from 'rpc-engine'
+import { getAppName } from './util.js'
 
 export {
-	discoverOAuth,
-	generatePkce,
-	exchangeOAuthCode,
 	fetchMcpTools,
-	callMcpTool
+	callMcpTool,
+	dispatchMcpRpc,
+	formatMcpContent,
+	formatMcpError
 }
 
-function generatePkce () {
-	const verifier = crypto.randomBytes(32).toString('base64url')
-	const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
-	return { verifier, challenge }
+function formatMcpContent (result) {
+	return [{
+		type: 'text',
+		text: typeof result === 'string' ? result : JSON.stringify(result, null, '\t')
+	}]
 }
 
-async function exchangeOAuthCode (tokenEndpoint, code, redirectUri, codeVerifier) {
-	const params = new URLSearchParams({
-		grant_type: 'authorization_code',
-		client_id: getAppName().toLowerCase(),
-		code,
-		redirect_uri: redirectUri,
-		code_verifier: codeVerifier
-	})
-	const res = await fetch(tokenEndpoint, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/x-www-form-urlencoded'
-		},
-		body: params.toString()
-	})
-	if (!res.ok) {
-		const text = await res.text().catch(() => '')
-		throw new Error(`Token exchange failed (HTTP ${res.status}): ${text}`)
+function formatMcpError (err) {
+	return {
+		isError: true,
+		content: [{ type: 'text', text: err.message || String(err) }]
 	}
-	const data = await res.json()
-	if (!data.access_token) {
-		throw new Error('OAuth token response missing required access_token')
-	}
-	return data.access_token
 }
 
-async function discoverOAuth (serverUrl) {
-	let origin
-	try {
-		origin = new URL(serverUrl).origin
-	} catch (err) {
-		return null
-	}
-	const endpoints = [
-		`${origin}/.well-known/oauth-authorization-server`,
-		`${origin}/.well-known/oauth-protected-resource`
-	]
-	for (const url of endpoints) {
-		try {
-			const res = await fetch(url)
-			if (res.ok) {
-				const data = await res.json()
-				if (data && data.authorization_endpoint) {
-					return {
-						authorizationEndpoint: data.authorization_endpoint,
-						tokenEndpoint: data.token_endpoint || `${origin}/oauth/token`,
-						scopesSupported: data.scopes_supported || []
-					}
+async function dispatchMcpRpc (body, { name = getAppName().toLowerCase(), version = '1.0.0', tools = [], resources = null, executeTool, readResource } = {}) {
+	return new Promise(async resolve => {
+		let sent = false
+		const rpc = new RpcEngine({
+			objectMode: true,
+			deserialize: data => typeof data === 'string' ? JSON.parse(data) : data,
+			serialize: data => {
+				data = typeof data === 'object' && !data?.jsonrpc
+					? { ...data, jsonrpc: '2.0' }
+					: data
+				return JSON.stringify(data)
+			},
+			send: data => {
+				if (sent) return
+				sent = true
+				if (data) {
+					resolve({ status: 200, body: data })
+				} else {
+					resolve({ status: 202, body: JSON.stringify({ status: 'accepted' }) })
 				}
 			}
-		} catch (err) {}
-	}
-	return null
+		})
+		const capabilities = { tools: { listChanged: false } }
+		if (resources) {
+			capabilities.resources = { listChanged: false, subscribe: false }
+		}
+		const methods = {
+			initialize () {
+				return {
+					protocolVersion: '2024-11-05',
+					capabilities,
+					serverInfo: { name, version }
+				}
+			},
+			'notifications/initialized' () {
+				return {}
+			},
+			ping () {
+				return {}
+			},
+			'tools/list' () {
+				return { tools: typeof tools === 'function' ? tools() : tools }
+			},
+			async 'tools/call' (params) {
+				const toolName = params?.name
+				const args = { ...params?.arguments }
+				if (!toolName || typeof toolName !== 'string') {
+					return { isError: true, content: [{ type: 'text', text: 'Tool name is required' }] }
+				}
+				if (!executeTool) {
+					return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${toolName}` }] }
+				}
+				try {
+					const res = await executeTool(toolName, args)
+					if (res && typeof res === 'object' && (Array.isArray(res.content) || res.isError !== undefined)) {
+						return res
+					}
+					return { content: formatMcpContent(res) }
+				} catch (err) {
+					return formatMcpError(err)
+				}
+			}
+		}
+		if (resources) {
+			methods['resources/list'] = () => ({
+				resources: typeof resources === 'function' ? resources() : resources
+			})
+			methods['resources/read'] = async params => {
+				if (!readResource) {
+					const err = new Error(`Resource not found: ${params?.uri}`)
+					err.status = 404
+					throw err
+				}
+				return await readResource(params?.uri, params)
+			}
+		}
+		rpc.methods = methods
+		await rpc.receive(body)
+		if (!sent) {
+			rpc.send()
+		}
+	})
 }
 
 async function sendJsonRpc (url, method, params = {}, token = null) {
@@ -171,10 +208,6 @@ async function callMcpTool (serverUrl, toolName, args = {}, token = null) {
 		throw err
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Fallback SSE Transport
-// ---------------------------------------------------------------------------
 
 async function openSseSession (serverUrl, token = null, timeoutMs = 15000) {
 	const controller = new AbortController()

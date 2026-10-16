@@ -1,6 +1,5 @@
 import { parsePhoneNumberWithError } from 'libphonenumber-js'
 import { request } from './util.js'
-import db from './db.js'
 
 const {
 	TWILIO_ACCOUNT_SID,
@@ -137,9 +136,7 @@ export async function purchasePhoneNumber (phoneNumber) {
 	if (process.env.TWILIO_MESSAGING_SERVICE_SID && buyData.sid) {
 		try {
 			await assignNumberToMessagingService(buyData.sid)
-		} catch (err) {
-			console.warn(`Warning: Could not assign number to messaging service: ${err.message}`)
-		}
+		} catch (err) {}
 	}
 	return buyData
 }
@@ -163,7 +160,6 @@ export async function provisionPhoneNumber (phoneOrAreaCode = '617') {
 		return await purchasePhoneNumber(normalized)
 	} catch (err) {
 		const areaCode = normalized.replace(/^\+1/, '').slice(0, 3)
-		console.warn(`[Phone] Exact number ${normalized} purchase failed (${err.message}). Falling back to area code ${areaCode}...`)
 		const available = await searchAvailableNumbers(areaCode, { limit: 5 })
 		const fallbackNumber = available.find(n => n.phone_number !== normalized)?.phone_number
 		if (!fallbackNumber) {
@@ -171,139 +167,6 @@ export async function provisionPhoneNumber (phoneOrAreaCode = '617') {
 		}
 		return await purchasePhoneNumber(fallbackNumber)
 	}
-}
-
-/**
- * Provisions a phone number for an agent and configures telephony infrastructure.
- * @param {string} agentId - The agent ID.
- * @param {string} phoneOrAreaCode - An exact phone number or 3-digit area code.
- * @param {Object} options - Provisioning options.
- * @returns {Promise<Object>} Object with phone and twilio_phone_sid.
- */
-export async function provisionAgentPhone (agentId, phoneOrAreaCode, options = {}) {
-	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
-	if (!agent) {
-		const err = new Error('agent not found')
-		err.status = 404
-		throw err
-	}
-	const target = phoneOrAreaCode || agent.phone
-	if (!target) {
-		throw new Error('No phone number or area code provided')
-	}
-	let twilioNumber
-	const isExistingNumber = (target.startsWith('+') || target.length > 3)
-	if (isExistingNumber && options.existingOnly) {
-		const normalized = normalizePhone(target)
-		let sid = agent.twilio_phone_sid
-		if (!sid && auth && !isTestPhone(normalized)) {
-			sid = await getPhoneNumberSid(normalized)
-		}
-		twilioNumber = { phone_number: normalized, sid: sid || `PN_existing_${Date.now()}` }
-	} else if (isExistingNumber) {
-		const normalized = normalizePhone(target)
-		if (auth && !isTestPhone(normalized)) {
-			try {
-				const existing = await getPhoneNumberDetails(normalized)
-				twilioNumber = { phone_number: normalized, sid: existing.sid }
-			} catch (e) {
-				twilioNumber = await provisionPhoneNumber(normalized)
-			}
-		} else {
-			twilioNumber = await provisionPhoneNumber(normalized)
-		}
-	} else {
-		twilioNumber = await provisionPhoneNumber(target)
-	}
-
-	if (twilioNumber.sid && !isTestPhone(twilioNumber.phone_number)) {
-		try {
-			await assignEmergencyAddress(twilioNumber.sid)
-		} catch (err) {
-			console.warn(`[Phone] Warning: Could not assign emergency address: ${err.message}`)
-		}
-
-		const providerName = agent.voice_provider || 'retell'
-		const envPrefix = providerName.toUpperCase()
-		const trunkSid = options.trunkSid || process.env[`TWILIO_${envPrefix}_TRUNK_SID`]
-		if (trunkSid) {
-			try {
-				await assignNumberToTrunk(trunkSid, twilioNumber.sid)
-			} catch (err) {
-				if (!err.message?.includes('already exists') && !err.message?.includes('already assigned')) {
-					console.warn(`[Phone] Warning: Could not assign number to trunk: ${err.message}`)
-				}
-			}
-		}
-
-		const appUrl = process.env.APP_URL ? process.env.APP_URL.replace(/\/+$/, '') : null
-		const smsUrl = options.smsUrl || (appUrl ? `${appUrl}/webhook/sms` : null)
-		if (smsUrl) {
-			try {
-				await configurePhoneNumberSms(twilioNumber.sid, smsUrl)
-			} catch (err) {
-				console.warn(`[Phone] Warning: Could not configure SMS webhook: ${err.message}`)
-			}
-		}
-
-		const voiceUrl = options.voiceUrl || (appUrl ? `${appUrl}/webhook/voice/incoming` : null)
-		if (voiceUrl) {
-			try {
-				await configurePhoneNumberVoice(twilioNumber.sid, voiceUrl)
-			} catch (err) {
-				console.warn(`[Phone] Warning: Could not configure Voice webhook: ${err.message}`)
-			}
-		}
-
-		if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
-			try {
-				await assignNumberToMessagingService(twilioNumber.sid)
-			} catch (err) {
-				console.warn(`[Phone] Warning: Could not assign to messaging service: ${err.message}`)
-			}
-		}
-	}
-
-	db.prepare('UPDATE agents SET phone = NULL, twilio_phone_sid = NULL WHERE phone = ? AND id != ?').run(twilioNumber.phone_number, agent.id)
-	db.prepare(`
-		UPDATE agents
-		SET phone = ?, twilio_phone_sid = ?, updated_at = datetime('now')
-		WHERE id = ?
-	`).run(twilioNumber.phone_number, twilioNumber.sid, agent.id)
-
-	return {
-		phone: twilioNumber.phone_number,
-		twilio_phone_sid: twilioNumber.sid
-	}
-}
-
-/**
- * Releases an agent's assigned phone number from Twilio and clears it in the database.
- * @param {string} agentId - The agent ID.
- * @returns {Promise<boolean>} True if released or already cleared.
- */
-export async function releaseAgentPhone (agentId) {
-	const agent = db.prepare('SELECT id, phone, twilio_phone_sid FROM agents WHERE id = ?').get(agentId)
-	if (!agent) return false
-	if (!agent.phone && !agent.twilio_phone_sid) return true
-
-	const sid = agent.twilio_phone_sid || (agent.phone && auth && !isTestPhone(agent.phone) ? await getPhoneNumberSid(agent.phone).catch(() => null) : null)
-	if (sid && auth && !isTestPhone(agent.phone)) {
-		try {
-			await releasePhoneNumber(sid)
-			console.log(`[Phone] Released Twilio number ${agent.phone} (${sid}) for agent ${agentId}`)
-		} catch (err) {
-			console.warn(`[Phone] Warning: Failed to release Twilio number ${agent.phone} (${sid}): ${err.message}`)
-		}
-	}
-
-	db.prepare(`
-		UPDATE agents
-		SET phone = NULL, twilio_phone_sid = NULL, updated_at = datetime('now')
-		WHERE id = ?
-	`).run(agentId)
-
-	return true
 }
 
 /**
@@ -406,7 +269,6 @@ export async function getPhoneNumberSid (phoneNumber) {
 export async function assignEmergencyAddress (phoneNumberSid, addressSid = process.env.TWILIO_EMERGENCY_ADDRESS_SID) {
 	if (!auth) throw new Error('TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are required')
 	if (!addressSid) {
-		console.warn('Warning: TWILIO_EMERGENCY_ADDRESS_SID is not set. Skipping emergency address assignment.')
 		return
 	}
 	const url = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/IncomingPhoneNumbers/${phoneNumberSid}.json`
@@ -509,7 +371,6 @@ export async function configurePhoneNumberVoice (phoneNumberSid, voiceUrl) {
 	return await res.json()
 }
 
-
 /**
  * Sends an outbound SMS message via Twilio.
  * @param {string} to - Destination phone number.
@@ -520,7 +381,9 @@ export async function sendSms (to, from, body) {
 	const normalizedTo = normalizePhone(to)
 	const normalizedFrom = normalizePhone(from)
 	if (isTestPhone(normalizedTo) || isTestPhone(normalizedFrom) || !auth) {
-		console.log(`[SMS:Mock] Outbound SMS from ${normalizedFrom} to ${normalizedTo}: "${body}"`)
+		if (!process.env.NODE_TEST_CONTEXT) {
+			console.log(`[SMS:Mock] Outbound SMS from ${normalizedFrom} to ${normalizedTo}: "${body}"`)
+		}
 		return { sid: `mock_sms_${Date.now()}`, status: 'delivered' }
 	}
 	if (!auth) throw new Error('TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are required')
@@ -559,7 +422,9 @@ export async function bridgeCall (agentPhone, callerPhone, destinationPhone) {
 	const normalizedCaller = normalizePhone(callerPhone)
 	const normalizedDest = normalizePhone(destinationPhone)
 	if (isTestPhone(normalizedCaller) || isTestPhone(normalizedDest) || isTestPhone(normalizedAgent)) {
-		console.log(`[Call:Mock] Skipping Twilio bridgeCall connecting ${normalizedCaller} to ${normalizedDest} (Caller ID: ${normalizedAgent})`)
+		if (!process.env.NODE_TEST_CONTEXT) {
+			console.log(`[Call:Mock] Skipping Twilio bridgeCall connecting ${normalizedCaller} to ${normalizedDest} (Caller ID: ${normalizedAgent})`)
+		}
 		return { sid: `mock_call_${Date.now()}`, status: 'in-progress' }
 	}
 	if (!auth) throw new Error('TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN are required')
@@ -588,8 +453,10 @@ export async function startVerify (to, channel = 'sms') {
 	const verifyChannel = channel === 'call' ? 'call' : 'sms'
 	const verifySid = process.env.TWILIO_VERIFY_SERVICE_SID
 	if (!auth || !verifySid) {
-		console.warn('Twilio credentials missing, logging OTP to console instead.')
-		console.log(`Verify started for ${to} via ${verifyChannel} - check Twilio Verify logs for actual code`)
+		if (!process.env.NODE_TEST_CONTEXT) {
+			console.warn('Twilio credentials missing, logging OTP to console instead.')
+			console.log(`Verify started for ${to} via ${verifyChannel} - check Twilio Verify logs for actual code`)
+		}
 		return
 	}
 	const url = `https://verify.twilio.com/v2/Services/${verifySid}/Verifications`
@@ -616,7 +483,9 @@ export async function startVerify (to, channel = 'sms') {
 export async function checkVerify (to, code) {
 	const verifySid = process.env.TWILIO_VERIFY_SERVICE_SID
 	if (!auth || !verifySid) {
-		console.warn('Twilio credentials missing, mocking verify check (always true)')
+		if (!process.env.NODE_TEST_CONTEXT) {
+			console.warn('Twilio credentials missing, mocking verify check (always true)')
+		}
 		return true
 	}
 	const url = `https://verify.twilio.com/v2/Services/${verifySid}/VerificationCheck`
@@ -669,4 +538,3 @@ export async function fetchTwilioMedia (mediaUrl) {
 	const contentType = res.headers.get('content-type') || 'image/jpeg'
 	return { buffer, contentType }
 }
-

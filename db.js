@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3'
+import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const migrationsDir = path.join(__dirname, 'migrations')
 
 const dbPath = process.env.DB_FILE || (process.env.NODE_TEST_CONTEXT ? ':memory:' : path.join(__dirname, 'data.db'))
 const db = new Database(dbPath)
@@ -13,77 +15,42 @@ db.pragma('foreign_keys = ON')
 db.exec(`DROP TABLE IF EXISTS verifications`)
 
 db.exec(`
-  CREATE TABLE IF NOT EXISTS migrations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    applied_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )
+	CREATE TABLE IF NOT EXISTS migrations (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL UNIQUE,
+		applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+	)
 `)
 
 db.exec(`
-  CREATE TABLE IF NOT EXISTS agents (
-    id                      TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
-    name                    TEXT NOT NULL,
-    description             TEXT DEFAULT '',
-    voice_agent_id          TEXT,
-    voice_provider          TEXT DEFAULT 'retell',
-    phone                   TEXT,
-    system_prompt           TEXT DEFAULT '',
-    first_message           TEXT DEFAULT '',
-    emergency_phone         TEXT DEFAULT '',
-    schema                  TEXT DEFAULT '{}',
-    timezone                TEXT DEFAULT 'America/New_York',
-    voice_id                TEXT DEFAULT NULL,
-    voice_speed             REAL DEFAULT 0.0,
-    voice_settings          TEXT DEFAULT '{}',
-    status                  TEXT NOT NULL DEFAULT 'sandbox',
-    plan                    TEXT DEFAULT 'starter',
-    allow_overages          INTEGER NOT NULL DEFAULT 0,
-    stripe_customer_id      TEXT DEFAULT NULL,
-    stripe_subscription_id  TEXT DEFAULT NULL,
-    period_start            TEXT DEFAULT NULL,
-    period_end              TEXT DEFAULT NULL,
-    twilio_phone_sid        TEXT DEFAULT NULL,
-    last_alert              REAL DEFAULT NULL,
-    created_at              TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at              TEXT NOT NULL DEFAULT (datetime('now'))
-  )
+	CREATE TABLE IF NOT EXISTS agents (
+		id                      TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+		name                    TEXT NOT NULL,
+		description             TEXT DEFAULT '',
+		voice_agent_id          TEXT,
+		voice_provider          TEXT DEFAULT 'retell',
+		phone                   TEXT,
+		system_prompt           TEXT DEFAULT '',
+		first_message           TEXT DEFAULT '',
+		emergency_phone         TEXT DEFAULT '',
+		schema                  TEXT DEFAULT '{}',
+		timezone                TEXT DEFAULT 'America/New_York',
+		voice_id                TEXT DEFAULT NULL,
+		voice_speed             REAL DEFAULT 0.0,
+		voice_settings          TEXT DEFAULT '{}',
+		status                  TEXT NOT NULL DEFAULT 'sandbox',
+		plan                    TEXT DEFAULT 'starter',
+		allow_overages          INTEGER NOT NULL DEFAULT 0,
+		stripe_customer_id      TEXT DEFAULT NULL,
+		stripe_subscription_id  TEXT DEFAULT NULL,
+		period_start            TEXT DEFAULT NULL,
+		period_end              TEXT DEFAULT NULL,
+		twilio_phone_sid        TEXT DEFAULT NULL,
+		last_alert              REAL DEFAULT NULL,
+		created_at              TEXT NOT NULL DEFAULT (datetime('now')),
+		updated_at              TEXT NOT NULL DEFAULT (datetime('now'))
+	)
 `)
-try {
-  db.exec(`ALTER TABLE agents ADD COLUMN updated_at TEXT`)
-  db.exec(`UPDATE agents SET updated_at = created_at WHERE updated_at IS NULL`)
-} catch (e) {}
-try {
-  db.exec(`ALTER TABLE agents ADD COLUMN timezone TEXT DEFAULT 'America/New_York'`)
-  db.exec(`UPDATE agents SET timezone = 'America/New_York' WHERE timezone IS NULL`)
-} catch (e) {}
-try {
-	db.exec(`ALTER TABLE agents ADD COLUMN status TEXT NOT NULL DEFAULT 'sandbox'`)
-} catch (e) {}
-try {
-	db.exec(`ALTER TABLE agents ADD COLUMN plan TEXT DEFAULT 'starter'`)
-} catch (e) {}
-try {
-	db.exec(`ALTER TABLE agents ADD COLUMN allow_overages INTEGER NOT NULL DEFAULT 0`)
-} catch (e) {}
-try {
-	db.exec(`ALTER TABLE agents ADD COLUMN stripe_customer_id TEXT DEFAULT NULL`)
-} catch (e) {}
-try {
-	db.exec(`ALTER TABLE agents ADD COLUMN stripe_subscription_id TEXT DEFAULT NULL`)
-} catch (e) {}
-try {
-	db.exec(`ALTER TABLE agents ADD COLUMN period_start TEXT DEFAULT NULL`)
-} catch (e) {}
-try {
-	db.exec(`ALTER TABLE agents ADD COLUMN period_end TEXT DEFAULT NULL`)
-} catch (e) {}
-try {
-	db.exec(`ALTER TABLE agents ADD COLUMN twilio_phone_sid TEXT DEFAULT NULL`)
-} catch (e) {}
-try {
-	db.exec(`ALTER TABLE agents ADD COLUMN last_alert REAL DEFAULT NULL`)
-} catch (e) {}
 
 db.exec(`
 	CREATE TABLE IF NOT EXISTS users (
@@ -144,72 +111,58 @@ db.exec(`
 
 db.exec(`
 	CREATE TABLE IF NOT EXISTS agent_team (
-    agent_id                TEXT NOT NULL REFERENCES agents(id),
-    user_id                 TEXT NOT NULL REFERENCES users(id),
-    role                    TEXT NOT NULL DEFAULT 'staff',
-    display_name            TEXT DEFAULT '',
-    phone                   TEXT DEFAULT '',
-    email                   TEXT DEFAULT '',
-    description             TEXT DEFAULT '',
-    on_call                 INTEGER DEFAULT 0,
-    PRIMARY KEY (agent_id, user_id)
-  )
+		agent_id                TEXT NOT NULL REFERENCES agents(id),
+		user_id                 TEXT NOT NULL REFERENCES users(id),
+		role                    TEXT NOT NULL DEFAULT 'staff',
+		display_name            TEXT DEFAULT '',
+		phone                   TEXT DEFAULT '',
+		email                   TEXT DEFAULT '',
+		description             TEXT DEFAULT '',
+		on_call                 INTEGER DEFAULT 0,
+		PRIMARY KEY (agent_id, user_id)
+	)
 `)
-
-try {
-	db.exec(`ALTER TABLE agent_team ADD COLUMN phone TEXT DEFAULT ''`)
-} catch (e) {}
 
 db.exec(`
-  CREATE TABLE IF NOT EXISTS interactions (
-    id                      TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
-    created_at              TEXT NOT NULL DEFAULT (datetime('now')),
-    conversation_id         TEXT UNIQUE NOT NULL,
-    agent_id                TEXT REFERENCES agents(id),
-    caller_phone            TEXT,
-    duration_seconds        INTEGER,
-    termination_reason      TEXT,
-    extracted_data          TEXT DEFAULT '{}',
-    claimed_by              TEXT REFERENCES users(id),
-    resolved_at             TEXT,
-    internal_notes          TEXT,
-    channel                 TEXT DEFAULT 'voice',
-    billable                INTEGER NOT NULL DEFAULT 1,
-    summarized_at           TEXT,
-    updated_at              TEXT NOT NULL DEFAULT (datetime('now'))
-  )
+	CREATE TABLE IF NOT EXISTS interactions (
+		id                      TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+		created_at              TEXT NOT NULL DEFAULT (datetime('now')),
+		conversation_id         TEXT UNIQUE NOT NULL,
+		agent_id                TEXT REFERENCES agents(id),
+		caller_phone            TEXT,
+		duration_seconds        INTEGER,
+		termination_reason      TEXT,
+		extracted_data          TEXT DEFAULT '{}',
+		claimed_by              TEXT REFERENCES users(id),
+		resolved_at             TEXT,
+		internal_notes          TEXT,
+		channel                 TEXT DEFAULT 'voice',
+		billable                INTEGER NOT NULL DEFAULT 1,
+		summarized_at           TEXT,
+		updated_at              TEXT NOT NULL DEFAULT (datetime('now'))
+	)
 `)
-
-try {
-	db.exec(`ALTER TABLE interactions ADD COLUMN billable INTEGER NOT NULL DEFAULT 1`)
-} catch (e) {}
 
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_created_at ON interactions (created_at DESC)`)
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_billing ON interactions (agent_id, billable, created_at)`)
 
 db.exec(`
-  CREATE TABLE IF NOT EXISTS interaction_messages (
-    id                    TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
-    interaction_id        TEXT NOT NULL REFERENCES interactions(id) ON DELETE CASCADE,
-    channel               TEXT NOT NULL DEFAULT 'voice',
-    role                  TEXT NOT NULL,
-    type                  TEXT NOT NULL DEFAULT 'text',
-    content               TEXT,
-    media_url             TEXT,
-    media_type            TEXT,
-    tool_name             TEXT,
-    tool_args             TEXT,
-    tool_result           TEXT,
-    time_offset_seconds   REAL DEFAULT 0,
-    created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-  )
+	CREATE TABLE IF NOT EXISTS interaction_messages (
+		id                    TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+		interaction_id        TEXT NOT NULL REFERENCES interactions(id) ON DELETE CASCADE,
+		channel               TEXT NOT NULL DEFAULT 'voice',
+		role                  TEXT NOT NULL,
+		type                  TEXT NOT NULL DEFAULT 'text',
+		content               TEXT,
+		media_url             TEXT,
+		media_type            TEXT,
+		tool_name             TEXT,
+		tool_args             TEXT,
+		tool_result           TEXT,
+		time_offset_seconds   REAL DEFAULT 0,
+		created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+	)
 `)
-try {
-  db.exec(`ALTER TABLE interaction_messages ADD COLUMN media_url TEXT DEFAULT NULL`)
-} catch (e) {}
-try {
-  db.exec(`ALTER TABLE interaction_messages ADD COLUMN media_type TEXT DEFAULT NULL`)
-} catch (e) {}
 
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interaction_messages_order ON interaction_messages (interaction_id, time_offset_seconds ASC, created_at ASC)`)
 
@@ -224,5 +177,34 @@ db.exec(`
 	)
 `)
 
-export default db
+export async function runMigrations () {
+	if (!fs.existsSync(migrationsDir)) {
+		return
+	}
+	const files = fs.readdirSync(migrationsDir).filter(f => f.endsWith('.js')).sort()
+	for (const file of files) {
+		const isApplied = db.prepare(`SELECT 1 FROM migrations WHERE name = ?`).get(file)
+		if (!isApplied) {
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.log(`Applying migration: ${file}`)
+			}
+			try {
+				db.exec('BEGIN TRANSACTION')
+				const migrationPath = path.join(migrationsDir, file)
+				const { up } = await import(migrationPath)
+				await up(db)
+				db.prepare(`INSERT OR IGNORE INTO migrations (name) VALUES (?)`).run(file)
+				db.exec('COMMIT')
+				if (!process.env.NODE_TEST_CONTEXT) {
+					console.log(`Migration ${file} applied successfully.`)
+				}
+			} catch (err) {
+				db.exec('ROLLBACK')
+				console.error(`Error applying migration ${file}:`, err)
+				process.exit(1)
+			}
+		}
+	}
+}
 
+export default db

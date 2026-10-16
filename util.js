@@ -9,14 +9,11 @@ export {
 	fmtTermination,
 	parseUA,
 	escapeHtml,
-	getClientIp,
 	safeReturnTo,
 	resolveTemplate,
 	resolveFieldFallback,
-	sendMail,
 	maskIdentifier,
 	validateAndNormalizeIdentifier,
-	getBaseUrl,
 	getAppName,
 	getAppDescription,
 	getCompanyName,
@@ -55,16 +52,6 @@ function getCompanyEmail () {
 	return val || 'info@example.com'
 }
 
-function getBaseUrl (req) {
-	if (process.env.APP_URL) {
-		return process.env.APP_URL.replace(/\/+$/, '')
-	}
-	if (!req) return 'http://localhost:8080'
-	const proto = req.headers?.['x-forwarded-proto'] || (req.socket?.encrypted ? 'https' : 'http')
-	const host = req.headers?.['x-forwarded-host'] || req.headers?.host || 'localhost:8080'
-	return `${proto}://${host}`
-}
-
 function escapeHtml (str) {
 	if (!str) return ''
 	return String(str)
@@ -88,10 +75,6 @@ function safeReturnTo (url) {
 	} catch (e) {
 		return null
 	}
-}
-
-function getClientIp (req) {
-	return req?.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || req?.socket?.remoteAddress || ''
 }
 
 async function request () {
@@ -260,42 +243,6 @@ function resolveFieldFallback (fieldSchema, interaction, key = '') {
 		if (channel === 'sms' && interaction?.first_message) return interaction.first_message
 	}
 	return '—'
-}
-
-async function sendMail (opts = {}) {
-	const { to, subject, html, text } = opts
-	const apiKey = process.env.MAILGUN_API_KEY
-	const domain = process.env.MAILGUN_DOMAIN
-	const sender = process.env.MAILGUN_SENDER || `${getAppName()} <no-reply@${domain || 'localhost'}>`
-	if (!apiKey || !domain || process.env.NODE_ENV === 'test') {
-		if (process.env.NODE_ENV !== 'test') {
-			console.log(`[mailgun:dev] To: ${to} | Subject: ${subject} | Content: ${text || html}`)
-		}
-		return { ok: true, dev: true }
-	}
-	const params = new URLSearchParams()
-	params.set('from', sender)
-	params.set('to', to)
-	params.set('subject', subject)
-	if (text) params.set('text', text)
-	if (html) params.set('html', html)
-	const authHeader = `Basic ${Buffer.from(`api:${apiKey}`).toString('base64')}`
-	const res = await fetch(`https://api.mailgun.net/v3/${domain}/messages`, {
-		method: 'POST',
-		headers: {
-			authorization: authHeader,
-			'content-type': 'application/x-www-form-urlencoded'
-		},
-		body: params.toString()
-	})
-	if (!res.ok) {
-		const errText = await res.text()
-		console.error(`[mailgun] Error sending email (${res.status}): ${errText}`)
-		const err = new Error(`Mailgun delivery failed: ${errText}`)
-		err.status = res.status
-		throw err
-	}
-	return await res.json()
 }
 
 function maskIdentifier (identifier) {
