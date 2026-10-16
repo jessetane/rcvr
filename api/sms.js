@@ -9,7 +9,7 @@ import { summarizeInteraction, getFormattedRecentHistory, getActiveVoiceInteract
 import { sendSms as twilioSendSms, bridgeCall, normalizePhone, fetchTwilioMedia, generateTestPhone, isTestPhone } from '../phone.js'
 import { notifyChange } from '../events.js'
 import { list as listNotes, formatNotesPrompt } from './notes.js'
-import { getTools, executeTool, getUsage, formatAgentTeamPrompt, getEscalationTarget, recordBillableUsage } from './agents.js'
+import { getTools, executeTool, getUsage, formatAgentTeamPrompt, getEscalationTarget, recordBillableUsage } from '../agents.js'
 
 export {
 	sendSms,

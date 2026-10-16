@@ -3,6 +3,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import ecstatic from 'ecstatic'
 import * as api from './api/index.js'
+import * as agents from './agents.js'
 import { dispatchMcpRpc } from './mcp.js'
 import { getProtectedResourceMetadata, getAuthServerMetadata } from './oauth.js'
 import {
@@ -388,7 +389,7 @@ async function handleAgentMcp (req, res, agentId) {
 		res.end(JSON.stringify({ error: 'Method Not Allowed' }))
 		return
 	}
-	const expectedToken = api.agents.getAgentMcpToken(agentId)
+	const expectedToken = agents.getAgentMcpToken(agentId)
 	const authHeader = req.headers.authorization
 	if (authHeader !== `Bearer ${expectedToken}`) {
 		res.writeHead(401, { 'Content-Type': 'application/json' })
@@ -410,8 +411,8 @@ async function handleAgentMcp (req, res, agentId) {
 	const rpcRes = await dispatchMcpRpc(body, {
 		name: getAppName().toLowerCase(),
 		version: '1.0.0',
-		tools: api.agents.inCallTools,
-		executeTool: (name, args) => api.agents.executeInCallTool(name, args, context)
+		tools: agents.inCallTools,
+		executeTool: (name, args) => agents.executeInCallTool(name, args, context)
 	})
 	res.writeHead(rpcRes.status, { 'Content-Type': 'application/json; charset=utf-8' })
 	res.end(rpcRes.body)

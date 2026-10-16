@@ -5,7 +5,7 @@ import { VoiceProvider, ElevenLabsProvider, RetellProvider, getProvider } from '
 import { getFormattedRecentHistory } from './interactions.js'
 import { notifyChange } from '../events.js'
 import { list as listNotes, formatNotesPrompt } from './notes.js'
-import { getUsage, getTools, getMcpServers, getAgentMcpToken, getEscalationTarget } from './agents.js'
+import { getUsage, getTools, getMcpServers, getAgentMcpToken, getEscalationTarget } from '../agents.js'
 
 export {
 	VoiceProvider,

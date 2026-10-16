@@ -4,7 +4,7 @@ import { normalizePhone } from '../phone.js'
 import { sendMail } from '../email.js'
 import { request, escapeHtml, getAppName, safeReturnTo } from '../util.js'
 import { notifyChange } from '../events.js'
-import { activateAgent, cancelAgentPhone } from './agents.js'
+import { activateAgent, cancelAgentPhone } from '../agents.js'
 
 const STRIPE_API_BASE = 'https://api.stripe.com/v1'
 const METER_EVENT_NAME = 'agent_interactions'
