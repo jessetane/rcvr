@@ -12,7 +12,6 @@ import * as interactions from './interactions.js'
 import * as billing from './billing.js'
 import { dispatchMcp } from './mcp.js'
 import {
-	safeReturnTo,
 	escapeHtml,
 	parseCookies,
 	getAppName,
@@ -29,9 +28,7 @@ export {
 	getSession,
 	getBaseUrl,
 	getClientIp,
-	handleMcp,
-	handleAuthorize,
-	handleAuthorizeConsent
+	handleMcp
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -122,191 +119,6 @@ async function requireSession (req, res) {
 		return null
 	}
 	return session
-}
-
-function renderAuthConfirmationHtml (opts = {}) {
-	const { token, email, device, ip, returnTo, isLink, willMerge, targetUser } = opts
-	const appName = getAppName()
-	const title = isLink ? (willMerge ? 'Merge Account & Link Email' : 'Link Email to Account') : 'Approve Sign-in'
-	const userLabel = isLink ? (targetUser?.display_name ? `${targetUser.display_name} (${targetUser.identifier || targetUser.id})` : (targetUser?.identifier || targetUser?.id || 'Your Account')) : (device || 'Unknown Device')
-	return `<!doctype html>
-<html>
-<head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-	<link rel="stylesheet" href="/index.css">
-	<title>${escapeHtml(title)} · ${escapeHtml(appName)}</title>
-</head>
-<body>
-	<div class="auth-page">
-		<div class="auth-card">
-			<div>
-				<h1>${escapeHtml(title)}</h1>
-				<p class="text muted" style="margin-top: 0.25rem;">${isLink ? `Link email <strong>${escapeHtml(email)}</strong> to your account` : `Sign-in requested for <strong>${escapeHtml(email)}</strong>`}</p>
-			</div>
-			<div class="details-box">
-				<div><span class="muted">${isLink ? 'Account:' : 'Requesting Device:'}</span> <strong class="bold">${escapeHtml(userLabel)}</strong></div>
-				${!isLink && ip ? `<div><span class="muted">IP Address:</span> <strong class="bold">${escapeHtml(ip)}</strong></div>` : ''}
-			</div>
-			${willMerge ? `
-			<div class="warning-box">
-				<span>⚠️</span>
-				<div>This email is associated with an existing account. Approving will merge all agents, settings, and sessions into your current account.</div>
-			</div>` : `
-			<div class="warning-box">
-				<span>⚠️</span>
-				<div>Only approve this request if you initiated it.${isLink ? ' This will add this email as a verified sign-in method.' : ' Approving will immediately sign in the requesting device.'}</div>
-			</div>`}
-			<div id="auth-actions" class="column tight">
-				<button type="button" id="approve-btn" class="positive" style="width: 100%; justify-content: center;">${isLink ? (willMerge ? 'Approve & Merge Accounts' : 'Link Email') : 'Approve Sign-in'}</button>
-				<a href="/" style="align-self: center; font-size: 0.85rem; margin-top: 0.25rem;">Cancel / Deny</a>
-			</div>
-			<div id="auth-result" style="display: none; text-align: center; margin-top: 1rem;"></div>
-		</div>
-	</div>
-	<script>
-		document.getElementById('approve-btn').addEventListener('click', async function () {
-			const btn = document.getElementById('approve-btn')
-			btn.disabled = true
-			btn.textContent = 'Approving...'
-			try {
-				const res = await fetch('/api/auth', {
-					method: 'PATCH',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ token: ${JSON.stringify(token)} })
-				})
-				const data = await res.json()
-				if (!res.ok) throw new Error(data.error || 'Failed to approve request')
-				document.getElementById('auth-actions').style.display = 'none'
-				const resultEl = document.getElementById('auth-result')
-				resultEl.style.display = 'block'
-				const returnTo = ${JSON.stringify(returnTo || '')}
-				const isLink = ${JSON.stringify(Boolean(isLink))}
-				if (isLink && data.requiresMfa && data.session_id) {
-					window.location.href = '/login/verify?session_id=' + encodeURIComponent(data.session_id)
-					return
-				}
-				if (isLink && returnTo && data.complete) {
-					window.location.href = returnTo
-					return
-				}
-				const successTitle = ${JSON.stringify(isLink)} ? 'Email Linked' : 'Sign-in Approved'
-				let msg = ${JSON.stringify(isLink)} ? 'Your email has been successfully linked to your account.' : 'Your requesting device is now signed in. You can close this window and return to your device.'
-				if (data.requiresMfa) {
-					msg = 'This verification step is complete. Please return to your requesting device to complete remaining verification (' + (data.remainingFactors || 1) + ' factor' + (data.remainingFactors === 1 ? '' : 's') + ' remaining).'
-				}
-				resultEl.innerHTML = '<div style="font-size: 2rem; margin-bottom: 0.5rem;">✅</div><h3>' + successTitle + '</h3><p class="text muted" style="margin-top: 0.25rem;">' + msg + '</p>' + (returnTo ? '<a href="' + returnTo + '" class="button positive" style="margin-top: 1rem; display: inline-flex;">Continue</a>' : '')
-			} catch (err) {
-				btn.disabled = false
-				btn.textContent = ${JSON.stringify(isLink ? (willMerge ? 'Approve & Merge Accounts' : 'Link Email') : 'Approve Sign-in')}
-				alert(err.message || 'Error approving request')
-			}
-		})
-	</script>
-</body>
-</html>`
-}
-
-function renderAuthErrorHtml (message) {
-	const appName = getAppName()
-	return `<!doctype html>
-<html>
-<head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-	<link rel="stylesheet" href="/index.css">
-	<title>Sign-in Error · ${escapeHtml(appName)}</title>
-</head>
-<body>
-	<div class="auth-page">
-		<div class="auth-card" style="text-align: center; align-items: center;">
-			<h1>Invalid Link</h1>
-			<p class="text muted">${escapeHtml(message || 'This sign-in link is invalid or has expired.')}</p>
-			<a href="/login" style="margin-top: 1rem; font-size: 0.9rem;">Back to Sign In</a>
-		</div>
-	</div>
-</body>
-</html>`
-}
-
-async function handleAuthorize (req, res, query, session) {
-	let prep
-	try {
-		prep = auth.prepareOAuthAuthorize(query, session)
-	} catch (err) {
-		res.writeHead(err.status || 400, { 'Content-Type': 'application/json; charset=utf-8' })
-		res.end(JSON.stringify({ error: err.code || 'invalid_request', error_description: err.message }))
-		return
-	}
-	if (prep.redirect) {
-		res.writeHead(302, { Location: prep.redirect })
-		return res.end()
-	}
-	const { consentToken, clientName, signedInUser } = prep
-	const html = `<!doctype html>
-<html>
-	<head>
-		<meta charset=utf-8>
-		<meta name=viewport content=width=device-width,initial-scale=1,viewport-fit=cover>
-		<link rel=stylesheet href=/index.css>
-		<title>Authorize MCP Access</title>
-	</head>
-	<body>
-		<div class="view column" style="max-width:440px;margin:50px auto;padding:24px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);">
-			<h1>Authorize Access</h1>
-			<p class="text" style="color:var(--text-2);text-align:center;margin-bottom:1.5rem;">
-				<strong>${escapeHtml(clientName)}</strong> is requesting access to configure your agents, notes, team members, and interactions.
-			</p>
-			<form method="POST" action="/oauth/authorize/consent">
-				<input type="hidden" name="consent_token" value="${escapeHtml(consentToken)}">
-				<div class="field" style="margin-bottom:1.25rem;">
-					<label style="font-size:0.85rem;color:var(--text-muted);">Signed in as</label>
-					<div style="font-weight:600;padding:8px 0;">${escapeHtml(signedInUser)}</div>
-				</div>
-				<button class="positive" type="submit" style="width:100%;margin-bottom:0.75rem;">Authorize & Connect</button>
-				<a href="/" style="display:block;text-align:center;color:var(--link-color);font-size:0.9rem;">Cancel</a>
-			</form>
-		</div>
-	</body>
-</html>`
-	res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-	res.end(html)
-}
-
-async function handleAuthorizeConsent (req, res, session, body = {}) {
-	let result
-	try {
-		result = auth.approveOAuthConsent(body.consent_token, session?.user_id || null)
-	} catch (err) {
-		res.writeHead(err.status || 400, { 'Content-Type': 'application/json; charset=utf-8' })
-		res.end(JSON.stringify({ error: err.code || 'invalid_request', error_description: err.message }))
-		return
-	}
-	if (result.redirectUrl) {
-		res.writeHead(302, { Location: result.redirectUrl })
-		return res.end()
-	}
-	const html = `<!doctype html>
-<html>
-	<head>
-		<meta charset=utf-8>
-		<meta name=viewport content=width=device-width,initial-scale=1,viewport-fit=cover>
-		<link rel=stylesheet href=/index.css>
-		<title>MCP Access Token</title>
-	</head>
-	<body>
-		<div class="view column" style="max-width:480px;margin:50px auto;padding:24px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);">
-			<h1>Access Token Ready</h1>
-			<p class="text" style="color:var(--text-2);margin-bottom:1.25rem;">
-				Copy this token and provide it to your AI assistant:
-			</p>
-			<pre style="background:var(--bg-1);padding:14px;border:1px solid var(--border);border-radius:6px;font-family:monospace;font-size:1.05rem;user-select:all;word-break:break-all;white-space:pre-wrap;margin-bottom:1.5rem;">${escapeHtml(result.token)}</pre>
-			<a href="/" style="display:block;text-align:center;color:var(--link-color);font-size:0.9rem;">Return to Dashboard</a>
-		</div>
-	</body>
-</html>`
-	res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-	res.end(html)
 }
 
 async function handleMcp (req, res, agentId = null) {
@@ -408,25 +220,6 @@ async function handleHttpRequest (req, res) {
 		}
 	})
 
-	// GET /auth — Magic link confirmation screen
-	if (req.method === 'GET' && pathname === '/auth') {
-		const token = url.searchParams.get('token') || url.searchParams.get('id')
-		if (!token) {
-			res.writeHead(302, { Location: '/login' })
-			return res.end()
-		}
-		const returnTo = safeReturnTo(url.searchParams.get('return_to'))
-		const inspection = auth.inspectMagicOtp(token)
-		if (!inspection) {
-			res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' })
-			return res.end(renderAuthErrorHtml('This sign-in link is invalid or has expired.'))
-		}
-		res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-		return res.end(renderAuthConfirmationHtml({
-			...inspection,
-			returnTo
-		}))
-	}
 
 	// POST /webhook/voice/incoming — Twilio inbound voice call gate & router
 	if (req.method === 'POST' && pathname === '/webhook/voice/incoming') {
@@ -593,26 +386,8 @@ async function handleHttpRequest (req, res) {
 		return send(res, result.status || 200, result.data)
 	}
 
-	// OAuth Interactive Endpoints
-	if (req.method === 'GET' && pathname === '/oauth/authorize') {
-		const query = Object.fromEntries(url.searchParams.entries())
-		const session = await getSession(req)
-		return handleAuthorize(req, res, query, session)
-	}
-	if (req.method === 'POST' && pathname === '/oauth/authorize/consent') {
-		const session = await getSession(req)
-		let body = {}
-		const rawBody = (await readBody(req)).toString('utf8')
-		if (req.headers['content-type']?.includes('application/json')) {
-			try { body = JSON.parse(rawBody) } catch (e) {}
-		} else {
-			body = Object.fromEntries(new URLSearchParams(rawBody).entries())
-		}
-		return handleAuthorizeConsent(req, res, session, body)
-	}
-
 	// Universal REST & Protocol API dispatcher
-	if (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/') || pathname === '/oauth/token' || pathname === '/oauth/revoke') {
+	if (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/') || pathname === '/oauth/token' || pathname === '/oauth/revoke' || (req.method === 'POST' && pathname === '/oauth/authorize/consent') || (req.method === 'GET' && pathname === '/oauth/authorize' && req.headers.accept?.includes('application/json'))) {
 		const session = await getSession(req)
 		let body = {}
 		if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'DELETE') {
@@ -685,6 +460,8 @@ async function handleHttpRequest (req, res) {
 			'/not-found': true,
 			'/login': true,
 			'/login/verify': true,
+			'/auth': true,
+			'/oauth/authorize': true,
 			'/agents': true,
 			'/agents/new': true,
 			'/account': true,
