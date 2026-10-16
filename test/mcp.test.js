@@ -8,7 +8,6 @@ import * as rest from '../rest.js'
 import db, { runMigrations } from '../db.js'
 import { isAllowedRedirectUri } from '../oauth.js'
 import {
-	handleAuthorizeConsent,
 	handleMcp
 } from '../http.js'
 
@@ -131,18 +130,14 @@ test('MCP server and OAuth discovery suite', async (t) => {
 			codeChallengeMethod: 'S256',
 			expiresInSeconds: 60
 		})
-		let redirectStatus
-		let redirectHeaders = {}
-		const mockRes = {
-			writeHead (status, headers) {
-				redirectStatus = status
-				redirectHeaders = headers
-			},
-			end () {}
-		}
-		await handleAuthorizeConsent({}, mockRes, { user_id: user.id }, { consent_token: consentToken })
-		assert.equal(redirectStatus, 302)
-		const location = new URL(redirectHeaders.Location)
+		const consentRes = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/authorize/consent',
+			session: { user_id: user.id },
+			body: { consent_token: consentToken }
+		})
+		assert.ok(consentRes.redirectUrl)
+		const location = new URL(consentRes.redirectUrl)
 		assert.equal(location.origin, 'http://localhost:54321')
 		assert.equal(location.pathname, '/oauth/callback')
 		assert.equal(location.searchParams.get('state'), 'random_state')
@@ -184,6 +179,36 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.ok(Array.isArray(parsedMcp.result.tools))
 	})
 
+	await t.test('GET /oauth/authorize prepares authorization details for signed-in session', async () => {
+		const phone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
+		const challenge = await auth.createChallenge(phone)
+		const verified = await auth.answerChallenge(challenge.session_id, { code: '000000' })
+		const user = verified.user
+		const prep = await rest.dispatchApiRequest({
+			method: 'GET',
+			url: '/oauth/authorize?client_id=test_agent&redirect_uri=http://localhost:54321/callback&response_type=code&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256',
+			session: { user_id: user.id }
+		})
+		assert.ok(prep.consentToken)
+		assert.equal(prep.clientName, 'test_agent')
+		assert.ok(prep.signedInUser)
+	})
+
+	await t.test('GET /api/auth?token= inspects magic link token details', async () => {
+		const email = `test_magic_${Date.now()}@example.com`
+		const challenge = await auth.createChallenge(email)
+		const challengeRow = db.prepare(`SELECT meta FROM sessions WHERE id = ?`).get(challenge.session_id)
+		const meta = JSON.parse(challengeRow.meta)
+		assert.ok(meta.token)
+		const inspection = await rest.dispatchApiRequest({
+			method: 'GET',
+			url: `/api/auth?token=${encodeURIComponent(meta.token)}`
+		})
+		assert.equal(inspection.token, meta.token)
+		assert.equal(inspection.email, email)
+		assert.equal(inspection.isLink, false)
+	})
+
 	await t.test('stateless OAuth flow completes without session cookie or leftover sessions', async () => {
 		const phone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
 		const returnTo = '/oauth/authorize?client_id=cursor&redirect_uri=cursor://auth/callback&response_type=code&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&state=xyz'
@@ -213,18 +238,13 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.equal(answerRes.session, null)
 		assert.ok(patchHeaders['Set-Cookie']?.includes('Max-Age=0'))
 		// 3. Follow consent with the consent_token
-		let consentStatus
-		let consentHeaders = {}
-		const mockConsentRes = {
-			writeHead (s, h) {
-				consentStatus = s
-				consentHeaders = h
-			},
-			end () {}
-		}
-		await handleAuthorizeConsent({}, mockConsentRes, null, { consent_token: answerRes.consent_token })
-		assert.equal(consentStatus, 302)
-		const redirectLocation = new URL(consentHeaders.Location)
+		const consentRes = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/authorize/consent',
+			body: { consent_token: answerRes.consent_token }
+		})
+		assert.ok(consentRes.redirectUrl)
+		const redirectLocation = new URL(consentRes.redirectUrl)
 		assert.equal(redirectLocation.protocol, 'cursor:')
 		assert.equal(redirectLocation.searchParams.get('state'), 'xyz')
 		const code = redirectLocation.searchParams.get('code')
@@ -250,14 +270,18 @@ test('MCP server and OAuth discovery suite', async (t) => {
 			codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
 			codeChallengeMethod: 'S256'
 		})
-		let badStatus
-		let badBody = ''
-		await handleAuthorizeConsent({}, {
-			writeHead (s) { badStatus = s },
-			end (d) { badBody = d || '' }
-		}, null, { consent_token: badConsentToken })
-		assert.equal(badStatus, 400)
-		assert.match(badBody, /redirect_uri is not allowed/)
+		await assert.rejects(
+			async () => rest.dispatchApiRequest({
+				method: 'POST',
+				url: '/oauth/authorize/consent',
+				body: { consent_token: badConsentToken }
+			}),
+			err => {
+				assert.equal(err.status, 400)
+				assert.match(err.message, /redirect_uri is not allowed/)
+				return true
+			}
+		)
 	})
 
 	await t.test('handleMcp serves agent-scoped interaction tools and executes send_sms for agent endpoints', async () => {

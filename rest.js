@@ -181,9 +181,30 @@ const routes = [
 			}
 		},
 		handler: async ({ session, req, res, query, headers }) => {
+			if (query?.token) {
+				const inspection = auth.inspectMagicOtp(query.token)
+				if (!inspection) {
+					const err = new Error('invalid or expired sign-in link')
+					err.status = 400
+					throw err
+				}
+				return {
+					token: query.token,
+					email: inspection.email,
+					device: inspection.device,
+					ip: inspection.ip,
+					isLink: inspection.isLink,
+					willMerge: inspection.willMerge,
+					targetUser: inspection.targetUser ? {
+						id: inspection.targetUser.id,
+						display_name: inspection.targetUser.display_name,
+						identifier: inspection.targetUser.identifier
+					} : null
+				}
+			}
 			const cookies = parseCookies(req?.headers?.cookie || headers?.cookie || '')
 			const callerSessionId = session?.id || cookies.session_id || null
-			const target = query?.session_id || query?.token || callerSessionId
+			const target = query?.session_id || callerSessionId
 			const status = auth.getAuthStatus(target, { isCookieSession: Boolean(callerSessionId && callerSessionId === target) })
 			if (res && status.authenticated && status.complete && status.setCookie && status.session_id) {
 				res.setHeader('Set-Cookie', `session_id=${status.session_id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 60 * 60}`)
@@ -248,6 +269,24 @@ const routes = [
 			const targetId = query?.session_id || body?.session_id || cookies.session_id || null
 			return auth.cancelChallenge(targetId, userId || session?.user_id || null)
 		}
+	},
+	{
+		method: 'GET',
+		path: '/oauth/authorize',
+		capability: 'public',
+		spec: false,
+		summary: 'OAuth authorization endpoint',
+		description: 'Prepares an OAuth authorization session and returns client/user details.',
+		handler: async ({ query, session }) => auth.prepareOAuthAuthorize(query, session)
+	},
+	{
+		method: 'POST',
+		path: '/oauth/authorize/consent',
+		capability: 'public',
+		spec: false,
+		summary: 'OAuth authorization consent endpoint',
+		description: 'Approves OAuth consent and returns authorization code redirect URL or access token.',
+		handler: async ({ body, session }) => auth.approveOAuthConsent(body?.consent_token, session?.user_id || null)
 	},
 	{
 		method: 'POST',
