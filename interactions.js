@@ -2,7 +2,7 @@ import db from './db.js'
 import { extract } from './ai.js'
 import { parseDate } from './util.js'
 import { normalizePhone, isTestPhone } from './phone.js'
-import { getProvider } from './api/voice.js'
+import { getProvider } from './voice.js'
 import { notifyChange } from './events.js'
 import { recordBillableUsage } from './agents.js'
 

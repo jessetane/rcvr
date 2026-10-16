@@ -17,7 +17,7 @@ import {
 import { fetchMcpTools, callMcpTool, formatMcpContent, formatMcpError } from './mcp.js'
 import { getAppName, parseDate, escapeHtml } from './util.js'
 import { notifyChange } from './events.js'
-import { setupOrMigrateAgent, getProvider } from './api/voice.js'
+import { setupOrMigrateAgent, getProvider } from './voice.js'
 import { getPlanConfig, notifyAgentAdmins, cancelSubscription, reportMeterEvent } from './api/stripe.js'
 import * as interactions from './interactions.js'
 import * as sms from './sms.js'

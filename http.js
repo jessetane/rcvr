@@ -5,6 +5,8 @@ import ecstatic from 'ecstatic'
 import * as api from './api/index.js'
 import * as agents from './agents.js'
 import * as sms from './sms.js'
+import * as voice from './voice.js'
+import * as interactions from './interactions.js'
 import { dispatchMcpRpc } from './mcp.js'
 import { getProtectedResourceMetadata, getAuthServerMetadata } from './oauth.js'
 import {
@@ -569,7 +571,7 @@ async function handleHttpRequest (req, res) {
 			res.writeHead(400, { 'Content-Type': 'text/xml' })
 			return res.end('<Response><Say>Invalid request.</Say><Hangup/></Response>')
 		}
-		const twiml = await api.voice.handleIncomingVoiceCall(payload)
+		const twiml = await voice.handleIncomingVoiceCall(payload)
 		res.writeHead(200, { 'Content-Type': 'text/xml' })
 		return res.end(twiml)
 	}
@@ -581,7 +583,7 @@ async function handleHttpRequest (req, res) {
 		if (!process.env.NODE_TEST_CONTEXT) {
 			console.log(`[Webhook] Received POST /webhook/voice/${providerName}`)
 		}
-		const provider = api.voice.getProvider(providerName)
+		const provider = voice.getProvider(providerName)
 		const rawBody = await readBody(req)
 		const signature = req.headers['elevenlabs-signature'] ||
 			req.headers['x-elevenlabs-signature'] ||
@@ -592,7 +594,7 @@ async function handleHttpRequest (req, res) {
 		const payload = JSON.parse(rawBody.toString() || '{}')
 		send(res, 200, { ok: true })
 		const normalized = provider.normalizePayload(payload)
-		api.interactions.handlePostInteraction(normalized).catch(err => console.error('post-interaction error:', err))
+		interactions.handlePostInteraction(normalized).catch(err => console.error('post-interaction error:', err))
 		return
 	}
 
@@ -735,7 +737,7 @@ async function handleHttpRequest (req, res) {
 		try {
 			payload = JSON.parse(rawBody.toString() || '{}')
 		} catch (e) {}
-		const result = await api.voice.handleAgentInitiation(agentId, {
+		const result = await voice.handleAgentInitiation(agentId, {
 			headers: req.headers,
 			rawBody,
 			payload
