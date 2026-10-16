@@ -9,7 +9,7 @@ import { setupOrMigrateAgent, getProvider } from '../voice.js'
 import { getUserByIdentifier } from './account.js'
 import { saveOAuthState, consumeOAuthState } from './sessions.js'
 import { applyTemplate } from './templates.js'
-import { cancelSubscription } from '../stripe.js'
+import { cancelSubscription } from '../billing.js'
 import {
 	listAgents,
 	getAgent,

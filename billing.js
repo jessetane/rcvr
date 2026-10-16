@@ -77,8 +77,8 @@ export {
 	createPortalSession,
 	reportMeterEvent,
 	cancelSubscription,
-	verifyStripeSignature,
-	handleStripeWebhook,
+	verifyBillingSignature,
+	handleBillingWebhook,
 	formatSqliteTimestamp,
 	notifyAgentAdmins
 }
@@ -289,7 +289,7 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 		if (freshPlan) Object.assign(planConfig, freshPlan)
 	}
 	if (!planConfig.base_price_id) {
-		const err = new Error(`Stripe price not configured for plan "${planConfig.id}". Run bin/configure-stripe.js first.`)
+		const err = new Error(`Stripe price not configured for plan "${planConfig.id}". Run bin/configure-billing.js first.`)
 		err.status = 500
 		throw err
 	}
@@ -409,7 +409,7 @@ async function cancelSubscription (subscriptionId) {
 	})
 }
 
-function verifyStripeSignature (rawBody, signatureHeader, secret = process.env.STRIPE_WEBHOOK_SECRET, toleranceSeconds = 300) {
+function verifyBillingSignature (rawBody, signatureHeader, secret = process.env.STRIPE_WEBHOOK_SECRET, toleranceSeconds = 300) {
 	if (!secret) {
 		console.error('[Stripe Webhook] STRIPE_WEBHOOK_SECRET is not configured')
 		return false
@@ -545,7 +545,7 @@ async function resolvePlanFromItems (items = [], fallbackPlan = null) {
 	return fallbackPlan
 }
 
-async function handleStripeWebhook (event) {
+async function handleBillingWebhook (event) {
 	if (!event || !event.type) {
 		const err = new Error('invalid stripe event payload')
 		err.status = 400

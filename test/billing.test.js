@@ -4,34 +4,34 @@ import crypto from 'crypto'
 import db from '../db.js'
 import * as agents from '../api/agents.js'
 import { activateAgent } from '../agents.js'
-import * as stripe from '../stripe.js'
+import * as billing from '../billing.js'
 
-test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
+test('Billing Products, Checkout & Webhooks Test Suite', async (t) => {
 	await t.test('getCatalog and getPlanConfig return Starter, Pro, and Business tiers', async () => {
-		const catalog = await stripe.getCatalog()
+		const catalog = await billing.getCatalog()
 		assert.equal(Array.isArray(catalog), true)
 		assert.equal(catalog.length, 3)
-		const starter = await stripe.getPlanConfig('starter')
+		const starter = await billing.getPlanConfig('starter')
 		assert.equal(starter.id, 'starter')
 		assert.equal(starter.monthly_price_dollars, 15)
 		assert.equal(starter.included_interactions, 15)
 		assert.equal(starter.overage_price_dollars, 1.25)
-		const pro = await stripe.getPlanConfig('pro')
+		const pro = await billing.getPlanConfig('pro')
 		assert.equal(pro.id, 'pro')
 		assert.equal(pro.monthly_price_dollars, 79)
 		assert.equal(pro.included_interactions, 100)
 		assert.equal(pro.overage_price_dollars, 1.00)
-		const business = await stripe.getPlanConfig('business')
+		const business = await billing.getPlanConfig('business')
 		assert.equal(business.id, 'business')
 		assert.equal(business.monthly_price_dollars, 199)
 		assert.equal(business.included_interactions, 350)
 		assert.equal(business.overage_price_dollars, 0.80)
-		const unknown = await stripe.getPlanConfig('nonexistent_plan')
+		const unknown = await billing.getPlanConfig('nonexistent_plan')
 		assert.equal(unknown, null)
 	})
 
 	await t.test('flattenParams serializes nested Stripe form-urlencoded parameters', () => {
-		const params = stripe.flattenParams({
+		const params = billing.flattenParams({
 			mode: 'subscription',
 			line_items: [
 				{ price: 'price_base_123', quantity: 1 },
@@ -50,36 +50,36 @@ test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 		assert.equal(params.get('metadata[phone_number]'), '+15551234567')
 	})
 
-	await t.test('verifyStripeSignature validates HMAC-SHA256 signatures and rejects tampering or expired timestamps', () => {
+	await t.test('verifyBillingSignature validates HMAC-SHA256 signatures and rejects tampering or expired timestamps', () => {
 		const secret = 'whsec_test_secret_key_12345'
 		const payload = JSON.stringify({ id: 'evt_123', type: 'checkout.session.completed' })
 		const nowSec = Math.floor(Date.now() / 1000)
 		const validSig = crypto.createHmac('sha256', secret).update(`${nowSec}.${payload}`, 'utf8').digest('hex')
 		const header = `t=${nowSec},v1=${validSig}`
-		assert.equal(stripe.verifyStripeSignature(payload, header, secret), true)
-		assert.equal(stripe.verifyStripeSignature(Buffer.from(payload), header, secret), true)
-		assert.equal(stripe.verifyStripeSignature(payload + 'tampered', header, secret), false)
-		assert.equal(stripe.verifyStripeSignature(payload, `t=${nowSec},v1=deadbeef`, secret), false)
+		assert.equal(billing.verifyBillingSignature(payload, header, secret), true)
+		assert.equal(billing.verifyBillingSignature(Buffer.from(payload), header, secret), true)
+		assert.equal(billing.verifyBillingSignature(payload + 'tampered', header, secret), false)
+		assert.equal(billing.verifyBillingSignature(payload, `t=${nowSec},v1=deadbeef`, secret), false)
 		const expiredSec = nowSec - 1000
 		const expiredSig = crypto.createHmac('sha256', secret).update(`${expiredSec}.${payload}`, 'utf8').digest('hex')
-		assert.equal(stripe.verifyStripeSignature(payload, `t=${expiredSec},v1=${expiredSig}`, secret, 300), false)
+		assert.equal(billing.verifyBillingSignature(payload, `t=${expiredSec},v1=${expiredSig}`, secret, 300), false)
 	})
 
 	await t.test('createCheckoutSession validates parameters, embeds metadata, and builds safe return URLs', async () => {
 		const agent = await agents.create({ name: 'Checkout Test Agent' })
 		await assert.rejects(
-			async () => stripe.createCheckoutSession(agent.id, { plan: 'starter' }),
+			async () => billing.createCheckoutSession(agent.id, { plan: 'starter' }),
 			{ message: 'phone_number is required for checkout' }
 		)
 		await assert.rejects(
-			async () => stripe.createCheckoutSession(agent.id, { plan: 'invalid_tier', phoneNumber: '+15552223333' }),
+			async () => billing.createCheckoutSession(agent.id, { plan: 'invalid_tier', phoneNumber: '+15552223333' }),
 			{ message: 'invalid plan "invalid_tier"' }
 		)
 		await assert.rejects(
-			async () => stripe.createCheckoutSession(agent.id, { plan: 'starter', phoneNumber: 'not-a-phone' }),
+			async () => billing.createCheckoutSession(agent.id, { plan: 'starter', phoneNumber: 'not-a-phone' }),
 			{ message: 'invalid phone_number' }
 		)
-		const session = await stripe.createCheckoutSession(agent.id, {
+		const session = await billing.createCheckoutSession(agent.id, {
 			plan: 'pro',
 			phoneNumber: '(555) 222-3333',
 			allowOverages: true,
@@ -99,7 +99,7 @@ test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 		const agent = await agents.create({ name: 'Webhook Activate Agent' })
 		assert.equal(agent.status, 'sandbox')
 		assert.equal(agent.phone, null)
-		const res = await stripe.handleStripeWebhook({
+		const res = await billing.handleBillingWebhook({
 			id: 'evt_checkout_1',
 			type: 'checkout.session.completed',
 			data: {
@@ -134,12 +134,12 @@ test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 	await t.test('createPortalSession and reportMeterEvent work for activated agent', async () => {
 		const agent = db.prepare(`SELECT * FROM agents WHERE stripe_customer_id = 'cus_test_111'`).get()
 		assert.ok(agent)
-		const portal = await stripe.createPortalSession(agent.id, {
+		const portal = await billing.createPortalSession(agent.id, {
 			returnPath: `/agents/${agent.id}/settings`
 		})
 		assert.ok(portal.id.startsWith('bps_test_'))
 		assert.ok(portal.url.endsWith(`/agents/${agent.id}/settings`))
-		const meterRes = await stripe.reportMeterEvent(agent.id, {
+		const meterRes = await billing.reportMeterEvent(agent.id, {
 			interactionId: 'int_test_999',
 			value: 1
 		})
@@ -154,7 +154,7 @@ test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 		const prevStartUnix = Math.floor(Date.now() / 1000) - 30 * 86400
 		const newStartUnix = Math.floor(Date.now() / 1000) + 3600
 		const newEndUnix = newStartUnix + 30 * 86400
-		const res = await stripe.handleStripeWebhook({
+		const res = await billing.handleBillingWebhook({
 			id: 'evt_invoice_paid_1',
 			type: 'invoice.paid',
 			data: {
@@ -182,8 +182,8 @@ test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 		const after = agents.get(agent.id)
 		assert.equal(after.status, 'active')
 		assert.equal(after.plan, 'business')
-		assert.equal(after.period_start, stripe.formatSqliteTimestamp(newStartUnix))
-		assert.equal(after.period_end, stripe.formatSqliteTimestamp(newEndUnix))
+		assert.equal(after.period_start, billing.formatSqliteTimestamp(newStartUnix))
+		assert.equal(after.period_end, billing.formatSqliteTimestamp(newEndUnix))
 	})
 
 	await t.test('invoice.payment_failed immediately sets status to past_due', async () => {
@@ -196,7 +196,7 @@ test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 			WHERE id = ?
 		`).run(agent.id)
 		db.prepare(`UPDATE agent_team SET email = 'admin@example.com' WHERE agent_id = ? AND user_id = ?`).run(agent.id, userId)
-		const res = await stripe.handleStripeWebhook({
+		const res = await billing.handleBillingWebhook({
 			id: 'evt_invoice_fail_1',
 			type: 'invoice.payment_failed',
 			data: {
@@ -221,7 +221,7 @@ test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 			stripeCustomerId: 'cus_del_1',
 			stripeSubscriptionId: 'sub_del_1'
 		})
-		const res = await stripe.handleStripeWebhook({
+		const res = await billing.handleBillingWebhook({
 			id: 'evt_sub_del_1',
 			type: 'customer.subscription.deleted',
 			data: {

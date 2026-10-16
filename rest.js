@@ -13,7 +13,7 @@ import * as templates from './api/templates.js'
 import * as interactions from './interactions.js'
 import * as voice from './voice.js'
 import * as sms from './sms.js'
-import * as stripe from './stripe.js'
+import * as billing from './billing.js'
 import {
 	getUsage,
 	listMcpServers,
@@ -600,7 +600,7 @@ const routes = [
 			const phoneNumber = body?.phone_number || body?.phoneNumber || null
 			const allowOverages = body?.allow_overages !== undefined ? Boolean(body.allow_overages) : (body?.allowOverages !== undefined ? Boolean(body.allowOverages) : undefined)
 			const returnPath = body?.return_path || body?.returnPath || null
-			return stripe.createCheckoutSession(params.agentId, {
+			return billing.createCheckoutSession(params.agentId, {
 				plan,
 				phoneNumber,
 				allowOverages,
@@ -613,8 +613,8 @@ const routes = [
 		method: 'POST',
 		path: '/api/agents/:agentId/billing-portal',
 		capability: 'agent:billing',
-		summary: 'Create Stripe Customer Portal session',
-		description: 'Generates a Stripe Customer Portal session URL for managing payment methods and invoices.',
+		summary: 'Create Billing Customer Portal session',
+		description: 'Generates a billing Customer Portal session URL for managing payment methods and invoices.',
 		parameters: {
 			body: {
 				type: 'object',
@@ -625,7 +625,7 @@ const routes = [
 		},
 		handler: async ({ params, body }) => {
 			const returnPath = body?.return_path || body?.returnPath || null
-			return stripe.createPortalSession(params.agentId, {
+			return billing.createPortalSession(params.agentId, {
 				returnPath
 			})
 		}
@@ -910,7 +910,7 @@ const routes = [
 		capability: 'public',
 		summary: 'List subscription plans and pricing',
 		description: 'Returns available subscription tiers, monthly prices, included interaction quotas, and overage rates.',
-		handler: async () => stripe.getCatalog()
+		handler: async () => billing.getCatalog()
 	},
 	{
 		method: 'GET',

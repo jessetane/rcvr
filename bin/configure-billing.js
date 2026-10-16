@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import 'dotenv/config'
-import { stripeRequest, METER_EVENT_NAME, DEFAULT_PLANS, clearCatalogCache } from '../stripe.js'
+import { stripeRequest, METER_EVENT_NAME, DEFAULT_PLANS, clearCatalogCache } from '../billing.js'
 import { getAppName } from '../util.js'
 
 if (!process.env.STRIPE_SECRET_KEY) {
@@ -15,7 +15,7 @@ const appName = getAppName()
 const webhookArgIdx = process.argv.indexOf('--webhook-url')
 const explicitWebhookUrl = webhookArgIdx !== -1 ? process.argv[webhookArgIdx + 1] : null
 const appUrl = process.env.APP_URL ? process.env.APP_URL.replace(/\/+$/, '') : null
-const targetWebhookUrl = explicitWebhookUrl || (appUrl && !appUrl.includes('localhost') && !appUrl.includes('127.0.0.1') ? `${appUrl}/webhook/stripe` : null)
+const targetWebhookUrl = explicitWebhookUrl || (appUrl && !appUrl.includes('localhost') && !appUrl.includes('127.0.0.1') ? `${appUrl}/webhook/billing` : null)
 
 console.log(`Configuring Stripe billing resources in ${modeLabel} mode...\n`)
 

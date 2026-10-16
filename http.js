@@ -9,7 +9,7 @@ import * as agents from './agents.js'
 import * as sms from './sms.js'
 import * as voice from './voice.js'
 import * as interactions from './interactions.js'
-import * as stripe from './stripe.js'
+import * as billing from './billing.js'
 import { dispatchMcp } from './mcp.js'
 import {
 	safeReturnTo,
@@ -504,14 +504,14 @@ async function handleHttpRequest (req, res) {
 		return res.end('<Response></Response>')
 	}
 
-	// POST /webhook/stripe — Stripe billing & subscription lifecycle webhook
-	if (req.method === 'POST' && pathname === '/webhook/stripe') {
+	// POST /webhook/billing — Billing & subscription lifecycle webhook
+	if (req.method === 'POST' && pathname === '/webhook/billing') {
 		if (!process.env.NODE_TEST_CONTEXT) {
-			console.log('[Webhook] Received POST /webhook/stripe')
+			console.log('[Webhook] Received POST /webhook/billing')
 		}
 		const rawBody = await readBody(req)
 		const signature = req.headers['stripe-signature'] || ''
-		if (!stripe.verifyStripeSignature(rawBody, signature)) {
+		if (!billing.verifyBillingSignature(rawBody, signature)) {
 			return send(res, 401, { error: 'invalid signature' })
 		}
 		let event = null
@@ -521,10 +521,10 @@ async function handleHttpRequest (req, res) {
 			return send(res, 400, { error: 'invalid JSON' })
 		}
 		try {
-			const result = await stripe.handleStripeWebhook(event)
+			const result = await billing.handleBillingWebhook(event)
 			return send(res, 200, result)
 		} catch (err) {
-			console.error('[Stripe Webhook] Error handling event:', err)
+			console.error('[Billing Webhook] Error handling event:', err)
 			return send(res, err.status || 500, { error: err.message })
 		}
 	}

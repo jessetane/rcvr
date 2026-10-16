@@ -5,7 +5,7 @@ import * as agents from '../api/agents.js'
 import { activateAgent, getUsage, checkUsageAlerts } from '../agents.js'
 import * as voice from '../voice.js'
 import * as sms from '../sms.js'
-import * as stripe from '../stripe.js'
+import * as billing from '../billing.js'
 import * as interactions from '../interactions.js'
 import { dispatchApiRequest } from '../rest.js'
 
@@ -179,7 +179,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 		assert.equal(dup100, null)
 
 		// Period reset (invoice.paid) clears last_alert
-		await stripe.handleStripeWebhook({
+		await billing.handleBillingWebhook({
 			id: `evt_paid_reset_${Date.now()}`,
 			type: 'invoice.paid',
 			data: {

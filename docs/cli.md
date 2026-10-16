@@ -60,11 +60,11 @@ node bin/sync-infra.js
 bin/tunnel [port]
 ```
 
-### Stripe Billing Setup
-`configure-stripe.js` idempotently provisions the Stripe Billing Meter (`agent_interactions`), Products (`Starter`, `Pro`, `Business`), base monthly and metered overage Prices (with `lookup_key`s), Customer Portal configuration, and the `/webhook/stripe` endpoint against the active `STRIPE_SECRET_KEY` (test or live).
+### Billing Setup
+`configure-billing.js` idempotently provisions the Stripe Billing Meter (`agent_interactions`), Products (`Starter`, `Pro`, `Business`), base monthly and metered overage Prices (with `lookup_key`s), Customer Portal configuration, and the `/webhook/billing` endpoint against the active `STRIPE_SECRET_KEY` (test or live).
 
 ```bash
-node bin/configure-stripe.js [--webhook-url <url>] [--reset-webhook]
+node bin/configure-billing.js [--webhook-url <url>] [--reset-webhook]
 ```
 
 ---
