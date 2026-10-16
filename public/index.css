@@ -5,6 +5,7 @@
 @import "./log/index.css";
 @import "./home/index.css";
 @import "./login/index.css";
+@import "./auth/index.css";
 @import "./terms/index.css";
 @import "./privacy/index.css";
 @import "./agents-index/index.css";

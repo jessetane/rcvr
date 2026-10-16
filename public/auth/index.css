@@ -1,0 +1,8 @@
+x-auth,
+x-oauth-authorize {
+	display: flex;
+	flex-grow: 1;
+	justify-content: center;
+	align-items: center;
+	padding: 1.5rem;
+}

@@ -10,6 +10,8 @@ import './privacy/index.js'
 import './login/index.js'
 import './login-verify/index.js'
 import './account/index.js'
+import './auth/index.js'
+import './oauth-authorize/index.js'
 import './agents-index/index.js'
 import './agent-new/index.js'
 import './interaction-meta/index.js'
@@ -28,6 +30,8 @@ const routes = [
 	[/^\/privacy$/, 'x-privacy'],
 	[/^\/login$/, 'x-login'],
 	[/^\/login\/verify$/, 'x-login-verify'],
+	[/^\/auth$/, 'x-auth'],
+	[/^\/oauth\/authorize$/, 'x-oauth-authorize'],
 	[/^\/account$/, 'x-account'],
 	[/^\/agents$/, 'x-agents-index'],
 	[/^\/agents\/new$/, 'x-agent-new'],
