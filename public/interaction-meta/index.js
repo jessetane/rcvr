@@ -82,7 +82,7 @@ class InteractionMeta extends HTMLElement {
 	render () {
 		if (!this._interaction) return
 		const i = this._interaction
-		const agentId = this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
+		const agentId = this.agentId || state.params.agentId
 		const claimant = this._members?.find(m => m.id === i.claimed_by)
 		const initials = claimant ? claimant.display_name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2) : ''
 		const isModal = this.closest('x-modal') || this.closest('x-tray')

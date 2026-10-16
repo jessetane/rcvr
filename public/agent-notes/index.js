@@ -74,14 +74,10 @@ class AgentNotes extends HTMLElement {
 		}
 	}
 
-	get currentAgentId () {
-		return this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
-	}
-
 	handleSubmit = async (evt) => {
 		evt.preventDefault()
 		if (this.busy) return
-		const agentId = this.currentAgentId
+		const agentId = this.agentId || state.params.agentId
 		const textarea = this.querySelector('#note-content')
 		const select = this.querySelector('#note-ttl')
 		const content = textarea?.value?.trim()
@@ -122,7 +118,7 @@ class AgentNotes extends HTMLElement {
 		const row = target.closest('.index-row')
 		const note = row?.item
 		if (!note) return
-		const agentId = this.currentAgentId
+		const agentId = this.agentId || state.params.agentId
 		if (!confirm('Are you sure you want to delete this note?')) return
 		this.busy = true
 		this.render()
@@ -142,7 +138,7 @@ class AgentNotes extends HTMLElement {
 	}
 
 	showEditModal = (note) => {
-		const agentId = this.currentAgentId
+		const agentId = this.agentId || state.params.agentId
 		const modal = new Modal()
 		modal.content = hb(`
 			<div class="column narrow">
@@ -213,7 +209,7 @@ class AgentNotes extends HTMLElement {
 	}
 
 	render = () => {
-		const agentId = this.currentAgentId
+		const agentId = this.agentId || state.params.agentId
 		const agentKey = `agent/${agentId}`
 		const notesKey = `notes/${agentId}`
 		const membersKey = `members/${agentId}`

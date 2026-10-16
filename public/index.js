@@ -63,7 +63,7 @@ class App extends HTMLElement {
 	render = () => {
 		const pathname = state.url.pathname
 		const { tag, params } = matchRoute(pathname)
-		state.url.routeParams = params
+		state.params = params
 		const viewTag = tag.toUpperCase()
 		const sameTag = this.view && this.view.nodeName === viewTag
 		const paramsChanged = !sameTag || Object.keys(params).some(k => this.view[k] !== params[k])

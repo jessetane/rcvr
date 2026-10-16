@@ -38,7 +38,7 @@ class AgentTeam extends HTMLElement {
 	}
 
 	get currentAgentId () {
-		return this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
+		return this.agentId || state.params.agentId
 	}
 
 	render = () => {

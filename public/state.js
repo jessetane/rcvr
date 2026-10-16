@@ -18,6 +18,7 @@ export default state
 
 // emit change when url changes
 state.url = url
+state.params = {}
 url.addEventListener('change', () => state.change())
 
 // els

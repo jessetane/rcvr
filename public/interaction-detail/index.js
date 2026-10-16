@@ -5,11 +5,11 @@ import '../field-editor/index.js'
 
 class InteractionDetail extends HTMLElement {
 	get currentAgentId () {
-		return this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
+		return this.agentId || state.params.agentId
 	}
 
 	get currentInteractionId () {
-		return this.interactionId || state.url.routeParams?.interactionId || state.url.pathname.split('/')[4]
+		return this.interactionId || state.params.interactionId
 	}
 
 	get interaction () {
