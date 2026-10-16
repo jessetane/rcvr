@@ -2,7 +2,7 @@
 
 import 'dotenv/config'
 import db from '../db.js'
-import { provisionAgentPhone } from '../phone.js'
+import { provisionAgentPhone } from '../api/agents.js'
 import { getProvider, setupOrMigrateAgent } from '../api/voice.js'
 import { applyTemplate } from '../api/templates.js'
 

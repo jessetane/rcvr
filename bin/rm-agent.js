@@ -2,7 +2,7 @@
 
 import 'dotenv/config'
 import db from '../db.js'
-import { releaseAgentPhone } from '../phone.js'
+import { releaseAgentPhone } from '../api/agents.js'
 import { getProvider } from '../api/voice.js'
 
 const args = process.argv.slice(2)
