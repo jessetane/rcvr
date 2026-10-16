@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url'
 import ecstatic from 'ecstatic'
 import * as api from './api/index.js'
 import * as agents from './agents.js'
+import * as sms from './sms.js'
 import { dispatchMcpRpc } from './mcp.js'
 import { getProtectedResourceMetadata, getAuthServerMetadata } from './oauth.js'
 import {
@@ -617,7 +618,7 @@ async function handleHttpRequest (req, res) {
 			res.writeHead(400, { 'Content-Type': 'text/xml' })
 			return res.end('<Response></Response>')
 		}
-		api.sms.handleInboundSms(payload).catch(err => console.error('[SMS] Handler error:', err))
+		sms.handleInboundSms(payload).catch(err => console.error('[SMS] Handler error:', err))
 		res.writeHead(200, { 'Content-Type': 'text/xml' })
 		return res.end('<Response></Response>')
 	}

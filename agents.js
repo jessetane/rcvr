@@ -20,7 +20,7 @@ import { notifyChange } from './events.js'
 import { setupOrMigrateAgent, getProvider } from './api/voice.js'
 import { getPlanConfig, notifyAgentAdmins, cancelSubscription, reportMeterEvent } from './api/stripe.js'
 import * as interactions from './interactions.js'
-import * as sms from './api/sms.js'
+import * as sms from './sms.js'
 
 export {
 	buildSipConfig,
