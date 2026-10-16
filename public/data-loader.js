@@ -30,6 +30,10 @@ class DataLoader extends EventTarget {
 				queueMicrotask(flushUpdates)
 			}
 		}
+
+		this.cancelUpdate = (target) => {
+			if (target) pendingUpdates.delete(target)
+		}
 	}
 
 	get (name) {
@@ -82,12 +86,17 @@ class DataLoader extends EventTarget {
 	}
 
 	unwatch (sourceNames, cacheKey) {
+		if (arguments.length === 1 && typeof sourceNames === 'object' && sourceNames !== null) {
+			cacheKey = sourceNames
+			sourceNames = Object.keys(this.cacheUser.get(cacheKey) || {})
+		}
 		if (!Array.isArray(sourceNames)) {
 			sourceNames = [sourceNames]
 		}
 		if (!cacheKey || (typeof cacheKey !== 'object' && typeof cacheKey !== 'function')) {
 			return
 		}
+		this.cancelUpdate?.(cacheKey)
 		const cacheUser = this.cacheUser.get(cacheKey)
 		if (cacheUser) {
 			for (let name of sourceNames) {

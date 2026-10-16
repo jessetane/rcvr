@@ -29,6 +29,7 @@ class Login extends HTMLElement {
 
 	disconnectedCallback () {
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 	}
 
 	handleSubmit = async () => {

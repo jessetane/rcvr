@@ -99,6 +99,7 @@ class AgentTest extends HTMLElement {
 
 	disconnectedCallback () {
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 		this.stopVoiceCall()
 	}
 

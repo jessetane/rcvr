@@ -116,6 +116,7 @@ class InteractionDetail extends HTMLElement {
 
 	disconnectedCallback () {
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 	}
 
 	async patchInteraction (updates, method = 'PATCH', label) {

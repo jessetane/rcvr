@@ -52,6 +52,7 @@ class AgentNew extends HTMLElement {
 
 	disconnectedCallback () {
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 	}
 
 	render = () => {

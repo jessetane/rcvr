@@ -99,6 +99,7 @@ class InteractionsIndex extends HTMLElement {
 
 	disconnectedCallback () {
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 		state.tray.removeEventListener('close', this.onTrayClose)
 		if (state.tray.classList.contains('show')) {
 			state.tray.close()

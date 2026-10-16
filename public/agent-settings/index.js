@@ -255,6 +255,7 @@ class AgentSettings extends HTMLElement {
 		this.removeEventListener('change', this.onchange)
 		this.removeEventListener('input', this.oninput)
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 	}
 
 	onkeydown = evt => {

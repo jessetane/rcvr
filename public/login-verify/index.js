@@ -42,6 +42,7 @@ class LoginVerify extends HTMLElement {
 		if (this.pollInterval) clearInterval(this.pollInterval)
 		this.removeEventListener('click', this.handleFactorClick)
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 	}
 
 	handleFactorClick = async evt => {

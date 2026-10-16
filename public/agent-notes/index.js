@@ -65,6 +65,7 @@ class AgentNotes extends HTMLElement {
 		this.textarea?.removeEventListener('keydown', this.handleKeydown)
 		this.removeEventListener('click', this.handleClick)
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 	}
 
 	handleKeydown = (evt) => {

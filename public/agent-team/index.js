@@ -26,6 +26,7 @@ class AgentTeam extends HTMLElement {
 	disconnectedCallback () {
 		this.removeEventListener('click', this.handleClick)
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 	}
 
 	handleClick = evt => {

@@ -24,6 +24,7 @@ class AgentsIndex extends HTMLElement {
 
 	disconnectedCallback () {
 		state.removeEventListener('change', this.render)
+		state.data.unwatch(this)
 	}
 
 	render = () => {
