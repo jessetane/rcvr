@@ -111,9 +111,12 @@ class AgentTest extends HTMLElement {
 		this.querySelector('#activate-btn').onclick = () => this.openActivationModal()
 	}
 
+	get currentAgentId () {
+		return this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
+	}
+
 	openActivationModal () {
-		const parts = state.url.pathname.split('/')
-		const agentId = parts[2]
+		const agentId = this.currentAgentId
 		if (!agentId) return
 		const modal = document.createElement('x-activation-modal')
 		modal.agentId = agentId
@@ -144,8 +147,7 @@ class AgentTest extends HTMLElement {
 	}
 
 	async startVoiceCall () {
-		const parts = state.url.pathname.split('/')
-		const agentId = parts[2]
+		const agentId = this.currentAgentId
 		if (!agentId) return
 		const statusBadge = this.querySelector('#call-status-badge')
 		const callBtn = this.querySelector('#call-btn')
@@ -303,7 +305,7 @@ class AgentTest extends HTMLElement {
 
 	stopVoiceCall (opts = {}) {
 		const activeVoiceId = this.voiceInteractionId
-		const activeAgentId = this.agentId || state.url.pathname.split('/')[2]
+		const activeAgentId = this.currentAgentId
 		const durationSeconds = this.callStartTime ? Math.max(1, Math.round((Date.now() - this.callStartTime) / 1000)) : 0
 		this.voiceInteractionId = null
 		this.callStartTime = null
@@ -443,8 +445,7 @@ class AgentTest extends HTMLElement {
 		const text = input.value.trim()
 		if (!text) return
 		input.value = ''
-		const parts = state.url.pathname.split('/')
-		const agentId = parts[2]
+		const agentId = this.currentAgentId
 		if (!agentId) return
 		this.chatMessages.push({ role: 'user', content: text })
 		this.renderChatMessages()
@@ -502,8 +503,7 @@ class AgentTest extends HTMLElement {
 	}
 
 	render () {
-		const parts = state.url.pathname.split('/')
-		const agentId = parts[2]
+		const agentId = this.currentAgentId
 		if (!agentId) return
 		if (this.agentId !== agentId) {
 			if (this.isCalling) this.stopVoiceCall()

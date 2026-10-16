@@ -13,7 +13,7 @@ class InteractionSingle extends HTMLElement {
 		`
 		this.detail = this.querySelector('x-interaction-detail')
 		this.detail.addEventListener('delete', () => {
-			const agentId = state.url.pathname.split('/')[2]
+			const agentId = state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
 			state.url = `/agents/${agentId}`
 		})
 		state.addEventListener('change', this.render)
@@ -25,8 +25,7 @@ class InteractionSingle extends HTMLElement {
 	}
 
 	render = () => {
-		const parts = state.url.pathname.split('/')
-		const agentId = parts[2]
+		const agentId = state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
 		const agentKey = `agent/${agentId}`
 		const data = state.data.load([agentKey, 'account'], this)
 		const { account } = data

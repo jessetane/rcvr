@@ -37,8 +37,12 @@ class AgentTeam extends HTMLElement {
 		if (target.id === 'on-call-toggle') this.oncallToggle(item)
 	}
 
+	get currentAgentId () {
+		return this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
+	}
+
 	render = () => {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const agentKey = `agent/${agentId}`
 		const membersKey = `members/${agentId}`
 		const data = state.data.load([agentKey, membersKey, 'account'], this)
@@ -123,7 +127,7 @@ class AgentTeam extends HTMLElement {
 	}
 
 	oncallToggle = async (member) => {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const label = member.on_call ? 'Going off duty' : 'Going on call'
 		const ok = await state.task(label, async () => {
 			await request(`/api/agents/${agentId}/members/${member.id}`, {
@@ -139,7 +143,7 @@ class AgentTeam extends HTMLElement {
 	}
 
 	handleRemove = async (member) => {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const session = state.data.load('account', this).account?.value
 		const isSelf = session?.user?.id === member.id
 		if (isSelf) {
@@ -164,7 +168,7 @@ class AgentTeam extends HTMLElement {
 
 	showModal = (member) => {
 		const isEdit = member instanceof Event === false
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const data = state.data.load(['account', `members/${agentId}`], this)
 		const account = data.account?.value
 		const members = data[`members/${agentId}`]?.value || []

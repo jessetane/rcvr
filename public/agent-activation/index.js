@@ -14,7 +14,7 @@ class ActivationModal extends Modal {
 
 	connectedCallback () {
 		super.connectedCallback()
-		this.agentId = this.agentId || state.url.pathname.split('/')[2]
+		this.agentId = this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
 		const agentData = state.data.get(`agent/${this.agentId}`)
 		if (agentData) this.agent = agentData
 		this.renderModal()

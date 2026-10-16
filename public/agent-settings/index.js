@@ -243,6 +243,10 @@ class AgentSettings extends HTMLElement {
 		state.addEventListener('change', this.render)
 	}
 
+	get currentAgentId () {
+		return this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
+	}
+
 	disconnectedCallback () {
 		this.stopAudioPreview()
 		this.removeEventListener('submit', this.onsubmit)
@@ -274,7 +278,7 @@ class AgentSettings extends HTMLElement {
 	}
 
 	toggleOverages = async (enabled) => {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const ok = await state.task(enabled ? 'Enabling overages' : 'Disabling overages', async () => {
 			await request(`/api/agents/${agentId}`, {
 				method: 'POST',
@@ -313,7 +317,7 @@ class AgentSettings extends HTMLElement {
 			const item = evt.target.closest('.mcp-row')?.item
 			if (!item) return
 			if (!confirm(`Disconnect ${item.name || item.url}?`)) return
-			const agentId = state.url.pathname.split('/')[2]
+			const agentId = this.currentAgentId
 			const ok = await state.task('Disconnecting MCP server', async () => {
 				await request(`/api/agents/${agentId}/mcp-servers/${item.id}`, { method: 'DELETE' })
 				return true
@@ -333,14 +337,14 @@ class AgentSettings extends HTMLElement {
 	}
 
 	openActivationModal () {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const modal = document.createElement('x-activation-modal')
 		modal.agentId = agentId
 		document.body.appendChild(modal)
 	}
 
 	openBillingPortal = async () => {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const ok = await state.task('Opening billing portal', async () => {
 			const res = await request(`/api/agents/${agentId}/billing-portal`, {
 				method: 'POST',
@@ -357,7 +361,7 @@ class AgentSettings extends HTMLElement {
 	}
 
 	confirmDeleteAgent = async () => {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const agent = this.currentAgent
 		const name = agent?.name || 'this agent'
 		const hasPhone = !!agent?.phone
@@ -446,7 +450,7 @@ class AgentSettings extends HTMLElement {
 		const input = this.querySelector('#mcp-url')
 		const url = input.value?.trim()
 		if (!url) return
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const ok = await state.task('Connecting MCP server', async () => {
 			const discoverRes = await request(`/api/agents/${agentId}/mcp-servers/discover`, {
 				method: 'POST',
@@ -478,7 +482,7 @@ class AgentSettings extends HTMLElement {
 	}
 
 	render = () => {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		if (this.lastAgentId !== agentId) {
 			this.lastAgentId = agentId
 			this.currentAgent = null
@@ -691,7 +695,7 @@ class AgentSettings extends HTMLElement {
 		const form = Object.fromEntries(formData.entries())
 		form.voice_speed = Number(form.voice_speed || 0)
 		form.voice_settings = JSON.stringify(this.cachedVoiceSettings || {})
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.currentAgentId
 		const ok = await state.task('Updating agent', async () => {
 			await request(`/api/agents/${agentId}`, {
 				method: 'POST',

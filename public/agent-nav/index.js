@@ -23,8 +23,7 @@ class AgentNav extends HTMLElement {
 
 	render = () => {
 		const pathname = state.url.pathname
-		const parts = pathname.split('/')
-		const agentId = parts[2]
+		const agentId = this.agentId || state.url.routeParams?.agentId || pathname.split('/')[2]
 		if (!agentId) return
 		const agentKey = `agent/${agentId}`
 		const membersKey = `members/${agentId}`

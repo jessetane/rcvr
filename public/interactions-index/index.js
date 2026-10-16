@@ -107,14 +107,14 @@ class InteractionsIndex extends HTMLElement {
 	}
 
 	onsearch = async () => {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
 		const res = await fetch(`/api/agents/${agentId}/interactions/search?q=${encodeURIComponent(this.q)}`)
 		this.searchResults = await res.json()
 		this.render()
 	}
 
 	render = () => {
-		const agentId = state.url.pathname.split('/')[2]
+		const agentId = this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
 		if (!agentId) return
 		const interactionId = state.url.params?.interaction
 		const assignment = state.url.params?.assignment || 'all'

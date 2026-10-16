@@ -4,10 +4,17 @@ import { parseDate, fmtTime, fmtDob, fmtDuration, fmtPhone, fmtTermination, reso
 import '../field-editor/index.js'
 
 class InteractionDetail extends HTMLElement {
+	get currentAgentId () {
+		return this.agentId || state.url.routeParams?.agentId || state.url.pathname.split('/')[2]
+	}
+
+	get currentInteractionId () {
+		return this.interactionId || state.url.routeParams?.interactionId || state.url.pathname.split('/')[4]
+	}
+
 	get interaction () {
-		const parts = state.url.pathname.split('/')
-		const agentId = parts[2] || this.agentId
-		const interactionId = parts[4] || this.interactionId
+		const agentId = this.currentAgentId
+		const interactionId = this.currentInteractionId
 		const interactionKey = `interaction/${agentId}/${interactionId}`
 		const data = state.data.load([interactionKey], this)
 		return data[interactionKey]
@@ -53,9 +60,8 @@ class InteractionDetail extends HTMLElement {
 		}
 		this.querySelector('#nudge').onclick = async () => {
 			if (!confirm('Are you sure you want to nudge this interaction?')) return
-			const parts = state.url.pathname.split('/')
-			const agentId = parts[2] || this.agentId
-			const interactionId = this.interactionId || parts[4]
+			const agentId = this.currentAgentId
+			const interactionId = this.currentInteractionId
 			const btn = this.querySelector('#nudge')
 			if (btn.disabled) return
 			btn.disabled = true
@@ -113,9 +119,8 @@ class InteractionDetail extends HTMLElement {
 	}
 
 	async patchInteraction (updates, method = 'PATCH', label) {
-		const parts = state.url.pathname.split('/')
-		const agentId = parts[2] || this.agentId
-		const interactionId = parts[4] || this.interactionId
+		const agentId = this.currentAgentId
+		const interactionId = this.currentInteractionId
 		if (!label) label = method === 'DELETE' ? 'Deleting interaction' : 'Updating interaction'
 		const ok = await state.task(label, async () => {
 			await request(`/api/agents/${agentId}/interactions/${interactionId}`, {
@@ -138,9 +143,8 @@ class InteractionDetail extends HTMLElement {
 	}
 
 	render = () => {
-		const parts = state.url.pathname.split('/')
-		const agentId = parts[2] || this.agentId
-		const interactionId = parts[4] || this.interactionId
+		const agentId = this.currentAgentId
+		const interactionId = this.currentInteractionId
 		if (!agentId || !interactionId) return
 		const agentKey = `agent/${agentId}`
 		const interactionKey = `interaction/${agentId}/${interactionId}`
