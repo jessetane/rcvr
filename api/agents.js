@@ -3,7 +3,7 @@ import db from '../db.js'
 import { normalizePhone, sendSms } from '../phone.js'
 import { sendMail } from '../email.js'
 import { fetchMcpTools } from '../mcp.js'
-import { discoverOAuth, generatePkce, exchangeOAuthCode } from '../oauth.js'
+import { discoverOAuth, registerOAuthClient, generatePkce, exchangeOAuthCode } from '../oauth.js'
 import { validateAndNormalizeIdentifier, getAppName } from '../util.js'
 import { setupOrMigrateAgent, getProvider } from '../voice.js'
 import { getUserByIdentifier } from './account.js'
@@ -453,21 +453,38 @@ async function startMcpServerOAuth (agentId, mcpUrl, baseUrl = null) {
 	const stateToken = crypto.randomBytes(24).toString('hex')
 	const appUrl = (process.env.APP_URL || baseUrl || 'http://localhost:8080').replace(/\/+$/, '')
 	const redirectUri = `${appUrl}/api/mcp/oauth/callback`
+	let clientId = getAppName().toLowerCase()
+	let clientSecret = null
+	if (oauthInfo.registrationEndpoint) {
+		const reg = await registerOAuthClient(oauthInfo.registrationEndpoint, redirectUri)
+		if (reg?.clientId) {
+			clientId = reg.clientId
+			if (reg.clientSecret) clientSecret = reg.clientSecret
+		}
+	}
 	saveOAuthState({
 		token: stateToken,
 		agentId,
 		mcpUrl,
 		tokenEndpoint: oauthInfo.tokenEndpoint,
 		redirectUri,
-		codeVerifier: verifier
+		codeVerifier: verifier,
+		clientId,
+		clientSecret
 	})
 	const authUrl = new URL(oauthInfo.authorizationEndpoint)
 	authUrl.searchParams.set('response_type', 'code')
-	authUrl.searchParams.set('client_id', getAppName().toLowerCase())
+	authUrl.searchParams.set('client_id', clientId)
 	authUrl.searchParams.set('redirect_uri', redirectUri)
 	authUrl.searchParams.set('code_challenge', challenge)
 	authUrl.searchParams.set('code_challenge_method', 'S256')
 	authUrl.searchParams.set('state', stateToken)
+	if (oauthInfo.scopesSupported?.length) {
+		authUrl.searchParams.set('scope', oauthInfo.scopesSupported.join(' '))
+	}
+	if (oauthInfo.resource) {
+		authUrl.searchParams.set('resource', oauthInfo.resource)
+	}
 	return { redirectUrl: authUrl.toString(), state: stateToken }
 }
 
@@ -488,7 +505,7 @@ async function completeMcpServerOAuth ({ code, state, error }) {
 		err.status = 400
 		throw err
 	}
-	const token = await exchangeOAuthCode(oauthState.token_endpoint, code, oauthState.redirect_uri, oauthState.code_verifier)
+	const token = await exchangeOAuthCode(oauthState.token_endpoint, code, oauthState.redirect_uri, oauthState.code_verifier, oauthState.client_id, oauthState.client_secret)
 	try {
 		await fetchMcpTools(oauthState.mcp_url, token)
 	} catch (err) {
