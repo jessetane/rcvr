@@ -3,10 +3,9 @@ import assert from 'node:assert/strict'
 import db from '../db.js'
 import * as agents from '../api/agents.js'
 import * as stripe from '../api/stripe.js'
-import * as phone from '../phone.js'
-import * as mcp from '../api/mcp.js'
+import * as sessions from '../api/sessions.js'
 import { dispatchApiRequest, getApiSpec } from '../api/router.js'
-import { handleMcp } from '../mcp/server.js'
+import { handleMcp } from '../http.js'
 import { Readable } from 'stream'
 
 test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
@@ -129,7 +128,7 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 
 	await t.test('DELETE /api/agents/:agentId initiates 3-day grace period cancellation while retaining records for disaster recovery', async () => {
 		const agent = await agents.create({ name: 'Delete Router Agent' }, testUserId)
-		await phone.provisionAgentPhone(agent.id, '+15559876543')
+		await agents.provisionAgentPhone(agent.id, '+15559876543')
 		await agents.activateAgent(agent.id, {
 			phone: '+15559876543',
 			stripeCustomerId: 'cus_delete_test',
@@ -189,7 +188,7 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 		assert.ok(spec.paths['/api/agents/{agentId}'].delete)
 
 		// Test reading mcp://api/spec resource via MCP protocol
-		const mcpToken = mcp.createToken({ userId: testUserId, name: 'Spec Reader' })
+		const mcpToken = sessions.createToken({ userId: testUserId, name: 'Spec Reader' })
 		const mcpReq = Readable.from([Buffer.from(JSON.stringify({
 			jsonrpc: '2.0',
 			id: 42,

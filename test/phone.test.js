@@ -31,7 +31,7 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 		assert.equal(agent.phone, null)
 		assert.equal(agent.twilio_phone_sid, null)
 
-		const res = await phone.provisionAgentPhone(agent.id, '+15552345678')
+		const res = await agents.provisionAgentPhone(agent.id, '+15552345678')
 		assert.equal(res.phone, '+15552345678')
 		assert.ok(res.twilio_phone_sid)
 
@@ -42,7 +42,7 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 
 	await t.test('cancelAgentPhone sets status to canceled and grants 3-day grace period while retaining phone', async () => {
 		const agent = await agents.create({ name: 'Cancellation Grace Test Agent' })
-		await phone.provisionAgentPhone(agent.id, '+15553456789')
+		await agents.provisionAgentPhone(agent.id, '+15553456789')
 		const beforeCancel = agents.get(agent.id)
 		assert.equal(beforeCancel.phone, '+15553456789')
 		assert.ok(beforeCancel.twilio_phone_sid)
@@ -61,11 +61,11 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 
 	await t.test('reconcileExpiredPhones only releases numbers where period_end has expired', async () => {
 		const activeGrace = await agents.create({ name: 'Active Grace Period Agent' })
-		await phone.provisionAgentPhone(activeGrace.id, '+15554567890')
+		await agents.provisionAgentPhone(activeGrace.id, '+15554567890')
 		await agents.cancelAgentPhone(activeGrace.id)
 
 		const expired = await agents.create({ name: 'Expired Grace Period Agent' })
-		await phone.provisionAgentPhone(expired.id, '+15555678901')
+		await agents.provisionAgentPhone(expired.id, '+15555678901')
 		await agents.cancelAgentPhone(expired.id)
 
 		// Set period_end to 1 hour ago
@@ -85,10 +85,10 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 
 	await t.test('releaseAgentPhone manually clears phone and twilio_phone_sid', async () => {
 		const agent = await agents.create({ name: 'Direct Release Agent' })
-		await phone.provisionAgentPhone(agent.id, '+15556789012')
+		await agents.provisionAgentPhone(agent.id, '+15556789012')
 		assert.ok(agents.get(agent.id).phone)
 
-		await phone.releaseAgentPhone(agent.id)
+		await agents.releaseAgentPhone(agent.id)
 		const cleared = agents.get(agent.id)
 		assert.equal(cleared.phone, null)
 		assert.equal(cleared.twilio_phone_sid, null)

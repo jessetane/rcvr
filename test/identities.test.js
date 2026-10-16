@@ -5,9 +5,8 @@ import * as auth from '../api/auth.js'
 import * as agents from '../api/agents.js'
 import * as notes from '../api/notes.js'
 import * as router from '../api/router.js'
-import * as mcp from '../api/mcp.js'
-import { runMigrations } from '../migrate.js'
-import db from '../db.js'
+import * as sessions from '../api/sessions.js'
+import db, { runMigrations } from '../db.js'
 
 function uid () {
 	return crypto.randomBytes(4).toString('hex')
@@ -221,7 +220,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		const r = await auth.createChallenge(phone)
 		const v = await auth.answerChallenge(r.session_id, { code: '000000' })
 		const user = v.user
-		const token = mcp.createToken({ userId: user.id, name: 'AI Client' })
+		const token = sessions.createToken({ userId: user.id, name: 'AI Client' })
 		const bearerSession = auth.getSession(token.token)
 		bearerSession.is_mcp = true
 		await assert.rejects(
@@ -241,7 +240,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		const r = await auth.createChallenge(phone)
 		const v = await auth.answerChallenge(r.session_id, { code: '000000' })
 		const user = v.user
-		const token = mcp.createToken({ userId: user.id, name: 'Permanent Token', expiresInDays: null })
+		const token = sessions.createToken({ userId: user.id, name: 'Permanent Token', expiresInDays: null })
 		const session = auth.getSession(token.token)
 		assert.ok(session)
 		assert.equal(session.user_id, user.id)

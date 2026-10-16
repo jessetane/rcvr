@@ -2,15 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Readable } from 'stream'
 import * as api from '../api/index.js'
-import db from '../db.js'
-import { runMigrations } from '../migrate.js'
+import db, { runMigrations } from '../db.js'
+import { isAllowedRedirectUri } from '../oauth.js'
 import {
 	handleProtectedResourceMetadata,
-	isAllowedRedirectUri,
 	handleAuthorizeConsent,
-	handleToken
-} from '../mcp/oauth.js'
-import { handleMcp } from '../mcp/server.js'
+	handleToken,
+	handleMcp
+} from '../http.js'
 
 test('MCP server and OAuth discovery suite', async (t) => {
 	await runMigrations()
@@ -98,7 +97,7 @@ test('MCP server and OAuth discovery suite', async (t) => {
 	await t.test('createConsentSession and getConsentSession manage oauth_consent sessions and expiration', () => {
 		const userId = 'test_user_consent'
 		db.prepare(`INSERT OR IGNORE INTO users (id, display_name, required_factors) VALUES (?, 'Consent User', 1)`).run(userId)
-		const token = api.mcp.createConsentSession({
+		const token = api.sessions.createConsentSession({
 			userId,
 			clientId: 'cursor',
 			redirectUri: 'cursor://auth/callback',
@@ -106,23 +105,23 @@ test('MCP server and OAuth discovery suite', async (t) => {
 			expiresInSeconds: 60
 		})
 		assert.ok(token)
-		const verified = api.mcp.getConsentSession(token, { consume: false })
+		const verified = api.sessions.getConsentSession(token, { consume: false })
 		assert.ok(verified)
 		assert.equal(verified.userId, userId)
 		assert.equal(verified.clientId, 'cursor')
 		assert.equal(verified.redirectUri, 'cursor://auth/callback')
 		// Consuming removes the session row
-		const consumed = api.mcp.getConsentSession(token, { consume: true })
+		const consumed = api.sessions.getConsentSession(token, { consume: true })
 		assert.ok(consumed)
-		assert.equal(api.mcp.getConsentSession(token), null)
+		assert.equal(api.sessions.getConsentSession(token), null)
 		// Expired session fails
-		const expiredToken = api.mcp.createConsentSession({
+		const expiredToken = api.sessions.createConsentSession({
 			userId,
 			clientId: 'cursor',
 			redirectUri: 'cursor://auth/callback',
 			expiresInSeconds: -10
 		})
-		assert.equal(api.mcp.getConsentSession(expiredToken), null)
+		assert.equal(api.sessions.getConsentSession(expiredToken), null)
 	})
 
 	await t.test('handleAuthorizeConsent generates oauth_code and handleToken exchanges it for bearer token', async () => {
@@ -133,7 +132,7 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.ok(user)
 		const codeVerifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 		const codeChallenge = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
-		const consentToken = api.mcp.createConsentSession({
+		const consentToken = api.sessions.createConsentSession({
 			userId: user.id,
 			clientId: 'mcp_client',
 			redirectUri: 'http://localhost:54321/oauth/callback',
@@ -260,7 +259,7 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		const userCookieSessions = db.prepare(`SELECT * FROM sessions WHERE user_id = ? AND type != 'bearer'`).all(answerRes.user.id)
 		assert.equal(userCookieSessions.length, 0)
 		// 5. Rejects unallowed redirect_uri in handleAuthorizeConsent
-		const badConsentToken = api.mcp.createConsentSession({
+		const badConsentToken = api.sessions.createConsentSession({
 			userId: answerRes.user.id,
 			clientId: 'evil_client',
 			redirectUri: 'https://evil.example.com/callback',
