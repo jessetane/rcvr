@@ -36,6 +36,7 @@ class Account extends HTMLElement {
 		this.querySelector('#required-factors').addEventListener('change', this.handleMfaChange)
 		this.addEventListener('click', this.handleClick)
 		state.addEventListener('change', this.render)
+		this.render()
 	}
 
 	disconnectedCallback () {

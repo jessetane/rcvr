@@ -31,6 +31,7 @@ class LoginVerify extends HTMLElement {
 		})
 		this.addEventListener('click', this.handleFactorClick)
 		state.addEventListener('change', this.render)
+		this.render()
 		this.pollInterval = setInterval(() => {
 			if (document.visibilityState === 'hidden') return
 			state.data.invalidate('session')

@@ -19,6 +19,7 @@ class Nav extends HTMLElement {
 			}
 		})
 		state.addEventListener('change', this.render)
+		this.render()
 	}
 
 	render = async () => {

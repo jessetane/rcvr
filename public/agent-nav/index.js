@@ -15,6 +15,7 @@ class AgentNav extends HTMLElement {
 			</div>
 		`
 		state.addEventListener('change', this.render)
+		this.render()
 	}
 
 	disconnectedCallback () {

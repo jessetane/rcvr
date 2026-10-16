@@ -25,6 +25,7 @@ class Login extends HTMLElement {
 		`
 		this.addEventListener('submit', this.handleSubmit)
 		state.addEventListener('change', this.render)
+		this.render()
 	}
 
 	disconnectedCallback () {

@@ -21,6 +21,7 @@ class AgentTeam extends HTMLElement {
 		this.querySelector('#add-member').addEventListener('click', this.showModal)
 		this.addEventListener('click', this.handleClick)
 		state.addEventListener('change', this.render)
+		this.render()
 	}
 
 	disconnectedCallback () {

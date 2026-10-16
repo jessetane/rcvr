@@ -59,6 +59,7 @@ class AgentNotes extends HTMLElement {
 		this.querySelector('#creation-card').addEventListener('submit', this.handleSubmit)
 		this.addEventListener('click', this.handleClick)
 		state.addEventListener('change', this.render)
+		this.render()
 	}
 
 	disconnectedCallback () {

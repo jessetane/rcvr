@@ -95,6 +95,7 @@ class InteractionsIndex extends HTMLElement {
 		}
 		state.tray.addEventListener('close', this.onTrayClose)
 		state.addEventListener('change', this.render)
+		this.render()
 	}
 
 	disconnectedCallback () {

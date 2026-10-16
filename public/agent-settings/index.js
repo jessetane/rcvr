@@ -241,6 +241,7 @@ class AgentSettings extends HTMLElement {
 		this.addEventListener('change', this.onchange)
 		this.addEventListener('input', this.oninput)
 		state.addEventListener('change', this.render)
+		this.render()
 	}
 
 	get currentAgentId () {
