@@ -8,12 +8,19 @@ import * as auth from './auth.js'
 import * as account from './account.js'
 import * as sessions from './sessions.js'
 import * as agents from './agents.js'
-import * as interactions from './interactions.js'
 import * as notes from './notes.js'
-import * as voice from './voice.js'
-import * as sms from './sms.js'
 import * as templates from './templates.js'
-import * as stripe from './stripe.js'
+import * as interactions from '../interactions.js'
+import * as voice from '../voice.js'
+import * as sms from '../sms.js'
+import * as stripe from '../stripe.js'
+import {
+	getUsage,
+	listMcpServers,
+	addMcpServer,
+	removeMcpServer,
+	syncVoiceTools
+} from '../agents.js'
 import { searchAvailableNumbers } from '../phone.js'
 
 export {
@@ -656,7 +663,7 @@ const routes = [
 		summary: 'Get agent interaction usage and allowance',
 		description: 'Returns the current billing cycle interaction count, plan allowance, overage permissions, and cap status for the agent.',
 		handler: async ({ params }) => {
-			const usage = await agents.getUsage(params.agentId)
+			const usage = await getUsage(params.agentId)
 			if (!usage) {
 				const err = new Error('agent not found')
 				err.status = 404
@@ -798,7 +805,7 @@ const routes = [
 		summary: 'List connected MCP servers',
 		description: 'Lists all third-party Model Context Protocol tool servers connected to this agent.',
 		handler: async ({ params }) => {
-			const servers = agents.listMcpServers(params.agentId)
+			const servers = listMcpServers(params.agentId)
 			return servers.map(({ token, ...server }) => ({
 				...server,
 				has_token: !!token
@@ -855,8 +862,8 @@ const routes = [
 				throw err
 			}
 			await fetchMcpTools(mcpUrl, token)
-			const serverEntry = agents.addMcpServer(params.agentId, { url: mcpUrl, token, name })
-			await agents.syncVoiceTools(params.agentId)
+			const serverEntry = addMcpServer(params.agentId, { url: mcpUrl, token, name })
+			await syncVoiceTools(params.agentId)
 			return { ok: true, server: serverEntry }
 		}
 	},
@@ -867,8 +874,8 @@ const routes = [
 		summary: 'Disconnect an MCP server',
 		description: 'Removes an MCP server from the agent and updates voice provider tool bindings.',
 		handler: async ({ params }) => {
-			agents.removeMcpServer(params.agentId, params.serverId)
-			await agents.syncVoiceTools(params.agentId)
+			removeMcpServer(params.agentId, params.serverId)
+			await syncVoiceTools(params.agentId)
 			return { ok: true }
 		}
 	},

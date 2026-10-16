@@ -3,7 +3,7 @@
 import 'dotenv/config'
 import crypto from 'crypto'
 import { request } from '../util.js'
-import { getProvider } from '../api/voice.js'
+import { getProvider } from '../voice.js'
 
 const {
 	TWILIO_ACCOUNT_SID,

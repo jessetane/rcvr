@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import db from '../db.js'
 import * as phone from '../phone.js'
 import * as agents from '../api/agents.js'
-import * as voice from '../api/voice.js'
-import * as sms from '../api/sms.js'
-import * as interactions from '../api/interactions.js'
+import * as voice from '../voice.js'
+import * as sms from '../sms.js'
+import * as interactions from '../interactions.js'
 import { dispatchApiRequest } from '../api/router.js'
 
 test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {

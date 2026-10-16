@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import db from '../db.js'
 import * as phone from '../phone.js'
-import * as agents from '../api/agents.js'
+import * as apiAgents from '../api/agents.js'
+import * as agents from '../agents.js'
 import { dispatchApiRequest } from '../api/router.js'
 
 test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
@@ -27,7 +28,7 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 	})
 
 	await t.test('provisionAgentPhone assigns number and records twilio_phone_sid', async () => {
-		const agent = await agents.create({ name: 'Phone Test Agent' })
+		const agent = await apiAgents.create({ name: 'Phone Test Agent' })
 		assert.equal(agent.phone, null)
 		assert.equal(agent.twilio_phone_sid, null)
 
@@ -35,20 +36,20 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 		assert.equal(res.phone, '+15552345678')
 		assert.ok(res.twilio_phone_sid)
 
-		const updated = agents.get(agent.id)
+		const updated = agents.getAgent(agent.id)
 		assert.equal(updated.phone, '+15552345678')
 		assert.equal(updated.twilio_phone_sid, res.twilio_phone_sid)
 	})
 
 	await t.test('cancelAgentPhone sets status to canceled and grants 3-day grace period while retaining phone', async () => {
-		const agent = await agents.create({ name: 'Cancellation Grace Test Agent' })
+		const agent = await apiAgents.create({ name: 'Cancellation Grace Test Agent' })
 		await agents.provisionAgentPhone(agent.id, '+15553456789')
-		const beforeCancel = agents.get(agent.id)
+		const beforeCancel = agents.getAgent(agent.id)
 		assert.equal(beforeCancel.phone, '+15553456789')
 		assert.ok(beforeCancel.twilio_phone_sid)
 
 		await agents.cancelAgentPhone(agent.id)
-		const afterCancel = agents.get(agent.id)
+		const afterCancel = agents.getAgent(agent.id)
 		assert.equal(afterCancel.status, 'canceled')
 		assert.equal(afterCancel.phone, '+15553456789')
 		assert.equal(afterCancel.twilio_phone_sid, beforeCancel.twilio_phone_sid)
@@ -60,11 +61,11 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 	})
 
 	await t.test('reconcileExpiredPhones only releases numbers where period_end has expired', async () => {
-		const activeGrace = await agents.create({ name: 'Active Grace Period Agent' })
+		const activeGrace = await apiAgents.create({ name: 'Active Grace Period Agent' })
 		await agents.provisionAgentPhone(activeGrace.id, '+15554567890')
 		await agents.cancelAgentPhone(activeGrace.id)
 
-		const expired = await agents.create({ name: 'Expired Grace Period Agent' })
+		const expired = await apiAgents.create({ name: 'Expired Grace Period Agent' })
 		await agents.provisionAgentPhone(expired.id, '+15555678901')
 		await agents.cancelAgentPhone(expired.id)
 
@@ -73,23 +74,23 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 
 		await agents.reconcileExpiredPhones()
 
-		const activeGraceAfter = agents.get(activeGrace.id)
+		const activeGraceAfter = agents.getAgent(activeGrace.id)
 		assert.equal(activeGraceAfter.phone, '+15554567890')
 		assert.ok(activeGraceAfter.twilio_phone_sid)
 
-		const expiredAfter = agents.get(expired.id)
+		const expiredAfter = agents.getAgent(expired.id)
 		assert.equal(expiredAfter.phone, null)
 		assert.equal(expiredAfter.twilio_phone_sid, null)
 		assert.equal(expiredAfter.status, 'sandbox')
 	})
 
 	await t.test('releaseAgentPhone manually clears phone and twilio_phone_sid', async () => {
-		const agent = await agents.create({ name: 'Direct Release Agent' })
+		const agent = await apiAgents.create({ name: 'Direct Release Agent' })
 		await agents.provisionAgentPhone(agent.id, '+15556789012')
-		assert.ok(agents.get(agent.id).phone)
+		assert.ok(agents.getAgent(agent.id).phone)
 
 		await agents.releaseAgentPhone(agent.id)
-		const cleared = agents.get(agent.id)
+		const cleared = agents.getAgent(agent.id)
 		assert.equal(cleared.phone, null)
 		assert.equal(cleared.twilio_phone_sid, null)
 	})

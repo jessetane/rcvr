@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import db from '../db.js'
 import * as agents from '../api/agents.js'
-import * as stripe from '../api/stripe.js'
+import { activateAgent, provisionAgentPhone } from '../agents.js'
 import * as sessions from '../api/sessions.js'
 import { dispatchApiRequest, getApiSpec } from '../api/router.js'
 import { handleMcp } from '../http.js'
@@ -111,7 +111,7 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 		)
 
 		// Activate agent with mock customer id
-		await agents.activateAgent(agent.id, {
+		await activateAgent(agent.id, {
 			phone: '+16172022222',
 			stripeCustomerId: 'cus_mock_portal_test'
 		})
@@ -128,8 +128,8 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 
 	await t.test('DELETE /api/agents/:agentId initiates 3-day grace period cancellation while retaining records for disaster recovery', async () => {
 		const agent = await agents.create({ name: 'Delete Router Agent' }, testUserId)
-		await agents.provisionAgentPhone(agent.id, '+15559876543')
-		await agents.activateAgent(agent.id, {
+		await provisionAgentPhone(agent.id, '+15559876543')
+		await activateAgent(agent.id, {
 			phone: '+15559876543',
 			stripeCustomerId: 'cus_delete_test',
 			stripeSubscriptionId: 'sub_delete_test'

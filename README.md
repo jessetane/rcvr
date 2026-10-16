@@ -9,8 +9,8 @@ A multi-tenant, omnichannel AI interaction management platform that replaces tra
 - **Engineering & Implementation**
 	- [System Architecture](docs/architecture.md) — Technical overview of omnichannel routing, auth, and data flow.
 	- [Database Schema](db.js) — SQLite table definitions, indexes, and migrations.
-	- [Voice Layer](api/voice.js) — ElevenLabs and Retell provider implementations, voice settings schema, and initiation webhooks.
-	- [SMS Channel](api/sms.js) — Twilio SMS routing, inbound debouncing, auto-reply orchestration, and tool handling.
+	- [Voice Layer](voice.js) — ElevenLabs and Retell provider implementations, voice settings schema, and initiation webhooks.
+	- [SMS Channel](sms.js) — Twilio SMS routing, inbound debouncing, auto-reply orchestration, and tool handling.
 	- [Model Context Protocol (MCP)](mcp/server.js) — Built-in JSON-RPC MCP server and tool definitions (`send_sms`, `list_sms`, `search_interactions`).
 	- [AI Summarization](summarize.js) — Gemini post-interaction structured schema extraction.
 	- [CLI Administration](docs/cli.md) — Provisioning, synchronization, and user management guide.

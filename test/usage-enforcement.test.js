@@ -2,10 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import db from '../db.js'
 import * as agents from '../api/agents.js'
-import * as voice from '../api/voice.js'
-import * as sms from '../api/sms.js'
-import * as stripe from '../api/stripe.js'
-import * as interactions from '../api/interactions.js'
+import { activateAgent, getUsage, checkUsageAlerts } from '../agents.js'
+import * as voice from '../voice.js'
+import * as sms from '../sms.js'
+import * as stripe from '../stripe.js'
+import * as interactions from '../interactions.js'
 import { dispatchApiRequest } from '../api/router.js'
 
 test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
@@ -14,7 +15,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 			name: 'Shield Test Agent',
 			template: 'receiver'
 		})
-		const active = await agents.activateAgent(agent.id, {
+		const active = await activateAgent(agent.id, {
 			phone: '+16172020101',
 			plan: 'starter'
 		})
@@ -83,7 +84,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Usage Tester')`).run(testUserId)
 		db.prepare(`INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))`).run(testSessionId, testUserId)
 		const agent = await agents.create({ name: 'Usage Counter Agent', template: 'receiver' }, testUserId)
-		const activated = await agents.activateAgent(agent.id, {
+		const activated = await activateAgent(agent.id, {
 			phone: '+16172020202',
 			plan: 'starter',
 			allowOverages: 0
@@ -103,7 +104,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 			`).run(`usage_conv_nonbillable_${i}_${Date.now()}`, agent.id, i)
 		}
 
-		const usage = await agents.getUsage(agent.id)
+		const usage = await getUsage(agent.id)
 		assert.equal(usage.agent_id, agent.id)
 		assert.equal(usage.plan, 'starter')
 		assert.equal(usage.included_interactions, 15)
@@ -129,7 +130,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Alert Tester')`).run(testUserId)
 		db.prepare(`INSERT INTO user_identities (user_id, provider, identifier, is_contact) VALUES (?, 'email', 'admin_alert@example.com', 1)`).run(testUserId)
 		const agent = await agents.create({ name: 'Alert Agent', template: 'receiver' }, testUserId)
-		await agents.activateAgent(agent.id, {
+		await activateAgent(agent.id, {
 			phone: '+16172020303',
 			plan: 'starter',
 			allowOverages: 0
@@ -142,7 +143,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 				VALUES (?, ?, '+161786711' || ?, 'voice', 1, datetime('now'), datetime('now'))
 			`).run(`alert_conv_${i}_${Date.now()}`, agent.id, i)
 		}
-		const under80 = await agents.checkUsageAlerts(agent.id)
+		const under80 = await checkUsageAlerts(agent.id)
 		assert.equal(under80, null)
 
 		// Reach 80% (12 interactions)
@@ -150,14 +151,14 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 			INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
 			VALUES (?, ?, '+16178671199', 'voice', 1, datetime('now'), datetime('now'))
 		`).run(`alert_conv_12_${Date.now()}`, agent.id)
-		const alert80 = await agents.checkUsageAlerts(agent.id)
+		const alert80 = await checkUsageAlerts(agent.id)
 		assert.ok(alert80)
 		assert.equal(alert80.alerted, 0.8)
 		const agentRow80 = db.prepare('SELECT last_alert FROM agents WHERE id = ?').get(agent.id)
 		assert.equal(agentRow80.last_alert, 0.8)
 
 		// Calling again at 80% must not re-send
-		const dup80 = await agents.checkUsageAlerts(agent.id)
+		const dup80 = await checkUsageAlerts(agent.id)
 		assert.equal(dup80, null)
 
 		// Reach 100% (15 interactions)
@@ -167,14 +168,14 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 				VALUES (?, ?, '+161786715' || ?, 'voice', 1, datetime('now'), datetime('now'))
 			`).run(`alert_conv_${i}_${Date.now()}`, agent.id, i)
 		}
-		const alert100 = await agents.checkUsageAlerts(agent.id)
+		const alert100 = await checkUsageAlerts(agent.id)
 		assert.ok(alert100)
 		assert.equal(alert100.alerted, 1.0)
 		const agentRow100 = db.prepare('SELECT last_alert FROM agents WHERE id = ?').get(agent.id)
 		assert.equal(agentRow100.last_alert, 1.0)
 
 		// Calling again at 100% must not re-send
-		const dup100 = await agents.checkUsageAlerts(agent.id)
+		const dup100 = await checkUsageAlerts(agent.id)
 		assert.equal(dup100, null)
 
 		// Period reset (invoice.paid) clears last_alert
@@ -197,7 +198,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 
 	await t.test('inbound voice gate pauses delinquent agents with polite say and zero forwarding', async () => {
 		const agent = await agents.create({ name: 'Delinquent Voice Agent', template: 'receiver' })
-		await agents.activateAgent(agent.id, { phone: '+16172020404' })
+		await activateAgent(agent.id, { phone: '+16172020404' })
 		db.prepare(`UPDATE agents SET status = 'past_due' WHERE id = ?`).run(agent.id)
 
 		const twiml = await voice.handleIncomingVoiceCall({
@@ -215,7 +216,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 			template: 'receiver',
 			emergency_phone: '+16179998888'
 		})
-		await agents.activateAgent(agent.id, {
+		await activateAgent(agent.id, {
 			phone: '+16172020505',
 			plan: 'starter',
 			allowOverages: 0
@@ -270,7 +271,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 
 	await t.test('inbound voice gate dials SIP trunk when agent is active and under cap', async () => {
 		const agent = await agents.create({ name: 'Active Normal Agent', template: 'receiver' })
-		await agents.activateAgent(agent.id, {
+		await activateAgent(agent.id, {
 			phone: '+16172020606',
 			plan: 'starter',
 			allowOverages: 0
@@ -285,7 +286,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 
 	await t.test('inbound SMS gate pauses delinquent or capped real SMS with safe 24h-throttled courtesy reply while leaving preview tests unblocked', async () => {
 		const agent = await agents.create({ name: 'SMS Gate Agent', template: 'receiver' })
-		await agents.activateAgent(agent.id, {
+		await activateAgent(agent.id, {
 			phone: '+16172020707',
 			plan: 'starter',
 			allowOverages: 0
@@ -329,7 +330,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 
 	await t.test('overage meter event is reported when billable interaction exceeds plan limit and allow_overages = 1', async () => {
 		const agent = await agents.create({ name: 'Overage Meter Agent', template: 'receiver' })
-		const active = await agents.activateAgent(agent.id, {
+		const active = await activateAgent(agent.id, {
 			phone: '+16172020808',
 			plan: 'starter',
 			allowOverages: 1,
@@ -362,7 +363,7 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 		assert.ok(overageRow)
 		assert.equal(overageRow.billable, 1)
 
-		const usage = await agents.getUsage(agent.id)
+		const usage = await getUsage(agent.id)
 		assert.equal(usage.billable_interactions, 16)
 		assert.equal(usage.included_interactions, 15)
 		assert.ok(usage.billable_interactions > usage.included_interactions)

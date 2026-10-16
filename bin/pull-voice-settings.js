@@ -2,7 +2,7 @@
 
 import 'dotenv/config'
 import db from '../db.js'
-import { getProvider } from '../api/voice.js'
+import { getProvider } from '../voice.js'
 
 async function syncAgentVoiceSettings (agent) {
 	if (!agent.voice_agent_id) {

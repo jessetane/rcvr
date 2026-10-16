@@ -5,12 +5,20 @@ import { sendMail } from '../email.js'
 import { fetchMcpTools } from '../mcp.js'
 import { discoverOAuth, generatePkce, exchangeOAuthCode } from '../oauth.js'
 import { validateAndNormalizeIdentifier, getAppName } from '../util.js'
-import { setupOrMigrateAgent, getProvider } from './voice.js'
+import { setupOrMigrateAgent, getProvider } from '../voice.js'
 import { getUserByIdentifier } from './account.js'
 import { saveOAuthState, consumeOAuthState } from './sessions.js'
 import { applyTemplate } from './templates.js'
-import { cancelSubscription } from './stripe.js'
-import * as agentsDomain from '../agents.js'
+import { cancelSubscription } from '../stripe.js'
+import {
+	listAgents,
+	getAgent,
+	enrichAgentTeam,
+	buildSipConfig,
+	syncVoiceTools,
+	cancelAgentPhone,
+	addMcpServer
+} from '../agents.js'
 
 export {
 	list,
@@ -22,70 +30,16 @@ export {
 	addMember,
 	updateMember,
 	removeMember,
-	listMcpServers,
-	addMcpServer,
-	removeMcpServer,
-	listMcpServers as listServers,
-	addMcpServer as addServer,
-	removeMcpServer as removeServer,
 	startMcpServerOAuth,
-	completeMcpServerOAuth,
-	// Re-exports from root agents domain for backward-compatibility and router access
-	buildSipConfig,
-	enrichAgentTeam,
-	formatAgentTeamPrompt,
-	getEscalationTarget,
-	provisionAgentPhone,
-	releaseAgentPhone,
-	syncVoiceTools,
-	syncInfrastructure,
-	activateAgent,
-	cancelAgentPhone,
-	reconcileExpiredPhones,
-	getUsage,
-	checkUsageAlerts,
-	recordBillableUsage,
-	getAgentMcpToken,
-	getMcpServers,
-	inCallTools,
-	inCallTools as tools,
-	executeInCallTool,
-	getTools,
-	executeTool
+	completeMcpServerOAuth
 }
 
-const {
-	buildSipConfig,
-	enrichAgentTeam,
-	formatAgentTeamPrompt,
-	getEscalationTarget,
-	provisionAgentPhone,
-	releaseAgentPhone,
-	syncVoiceTools,
-	syncInfrastructure,
-	activateAgent,
-	cancelAgentPhone,
-	reconcileExpiredPhones,
-	getUsage,
-	checkUsageAlerts,
-	recordBillableUsage,
-	listMcpServers,
-	addMcpServer,
-	removeMcpServer,
-	getAgentMcpToken,
-	getMcpServers,
-	inCallTools,
-	executeInCallTool,
-	getTools,
-	executeTool
-} = agentsDomain
-
 function list (userId) {
-	return agentsDomain.listAgents(userId)
+	return listAgents(userId)
 }
 
 function get (agentId) {
-	return agentsDomain.getAgent(agentId)
+	return getAgent(agentId)
 }
 
 async function create (body = {}, userId = null) {

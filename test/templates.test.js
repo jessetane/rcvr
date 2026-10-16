@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import db from '../db.js'
 import * as templates from '../api/templates.js'
 import * as agents from '../api/agents.js'
-import * as voice from '../api/voice.js'
+import * as voice from '../voice.js'
 import { dispatchApiRequest } from '../api/router.js'
 
 test('Starter Templates & Self-Serve Defaults Test Suite', async (t) => {

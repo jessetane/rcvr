@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import 'dotenv/config'
-import { stripeRequest, METER_EVENT_NAME, DEFAULT_PLANS, clearCatalogCache } from '../api/stripe.js'
+import { stripeRequest, METER_EVENT_NAME, DEFAULT_PLANS, clearCatalogCache } from '../stripe.js'
 import { getAppName } from '../util.js'
 
 if (!process.env.STRIPE_SECRET_KEY) {

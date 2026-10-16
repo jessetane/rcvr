@@ -3,7 +3,7 @@
 import 'dotenv/config'
 import db from '../db.js'
 import { releaseAgentPhone } from '../agents.js'
-import { getProvider } from '../api/voice.js'
+import { getProvider } from '../voice.js'
 
 const args = process.argv.slice(2)
 const releasePhone = args.includes('--release-phone')

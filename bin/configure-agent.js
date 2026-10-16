@@ -3,7 +3,7 @@
 import 'dotenv/config'
 import db from '../db.js'
 import { provisionAgentPhone } from '../agents.js'
-import { getProvider, setupOrMigrateAgent } from '../api/voice.js'
+import { getProvider, setupOrMigrateAgent } from '../voice.js'
 import { applyTemplate } from '../api/templates.js'
 
 const providerName = process.argv[3] || 'retell'

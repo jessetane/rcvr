@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import crypto from 'crypto'
 import db from '../db.js'
 import * as agents from '../api/agents.js'
-import * as stripe from '../api/stripe.js'
+import { activateAgent } from '../agents.js'
+import * as stripe from '../stripe.js'
 
 test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 	await t.test('getCatalog and getPlanConfig return Starter, Pro, and Business tiers', async () => {
@@ -214,7 +215,7 @@ test('Stripe Products, Checkout & Webhooks Test Suite', async (t) => {
 
 	await t.test('customer.subscription.deleted sets status to canceled and grants 3-day grace period on phone', async () => {
 		const agent = await agents.create({ name: 'Sub Deleted Agent' })
-		await agents.activateAgent(agent.id, {
+		await activateAgent(agent.id, {
 			phone: '+15557776666',
 			plan: 'starter',
 			stripeCustomerId: 'cus_del_1',
