@@ -6,7 +6,7 @@ import * as sessions from '../api/sessions.js'
 import * as agents from '../api/agents.js'
 import * as rest from '../rest.js'
 import db, { runMigrations } from '../db.js'
-import { isAllowedRedirectUri } from '../oauth.js'
+import { isAllowedRedirectUri, discoverOAuth } from '../oauth.js'
 import {
 	handleMcp
 } from '../http.js'
@@ -333,5 +333,56 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		const resContent = JSON.parse(callParsed.result.content[0].text)
 		assert.equal(resContent.recipient, callerPhone)
 		assert.ok(resContent.message.includes('Hello from agent tool!'))
+	})
+
+	await t.test('discoverOAuth discovers auth metadata from RFC 9728 protected resource and RFC 8414 auth server', async () => {
+		const { createServer } = await import('http')
+		const authServer = createServer((req, res) => {
+			if (req.url === '/.well-known/oauth-authorization-server/oauth2') {
+				res.writeHead(200, { 'Content-Type': 'application/json' })
+				res.end(JSON.stringify({
+					issuer: `http://localhost:${authServer.address().port}/oauth2`,
+					authorization_endpoint: `http://localhost:${authServer.address().port}/oauth2/authorize`,
+					token_endpoint: `http://localhost:${authServer.address().port}/oauth2/token`,
+					registration_endpoint: `http://localhost:${authServer.address().port}/oauth2/register`,
+					scopes_supported: ['mcp']
+				}))
+			} else {
+				res.writeHead(404).end()
+			}
+		})
+		await new Promise(resolve => authServer.listen(0, resolve))
+		const authPort = authServer.address().port
+		const resourceServer = createServer((req, res) => {
+			if (req.url === '/mcp/endpoint') {
+				res.writeHead(401, {
+					'WWW-Authenticate': `Bearer resource_metadata="http://localhost:${resourceServer.address().port}/.well-known/oauth-protected-resource/mcp/endpoint", scope="mcp"`
+				})
+				res.end(JSON.stringify({ error: 'unauthorized' }))
+			} else if (req.url === '/.well-known/oauth-protected-resource/mcp/endpoint') {
+				res.writeHead(200, { 'Content-Type': 'application/json' })
+				res.end(JSON.stringify({
+					resource: `http://localhost:${resourceServer.address().port}/mcp/endpoint`,
+					authorization_servers: [`http://localhost:${authPort}/oauth2`],
+					scopes_supported: ['mcp']
+				}))
+			} else {
+				res.writeHead(404).end()
+			}
+		})
+		await new Promise(resolve => resourceServer.listen(0, resolve))
+		const resourcePort = resourceServer.address().port
+		try {
+			const discovered = await discoverOAuth(`http://localhost:${resourcePort}/mcp/endpoint`)
+			assert.ok(discovered)
+			assert.equal(discovered.authorizationEndpoint, `http://localhost:${authPort}/oauth2/authorize`)
+			assert.equal(discovered.tokenEndpoint, `http://localhost:${authPort}/oauth2/token`)
+			assert.equal(discovered.registrationEndpoint, `http://localhost:${authPort}/oauth2/register`)
+			assert.deepEqual(discovered.scopesSupported, ['mcp'])
+			assert.equal(discovered.resource, `http://localhost:${resourcePort}/mcp/endpoint`)
+		} finally {
+			authServer.close()
+			resourceServer.close()
+		}
 	})
 })

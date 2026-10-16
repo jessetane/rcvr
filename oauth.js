@@ -7,6 +7,7 @@ export {
 	isAllowedRedirectUri,
 	validateAuthorizeParams,
 	discoverOAuth,
+	registerOAuthClient,
 	exchangeOAuthCode,
 	getProtectedResourceMetadata,
 	getAuthServerMetadata
@@ -93,48 +94,191 @@ function validateAuthorizeParams (query) {
 	return { codeChallenge, codeChallengeMethod }
 }
 
-async function discoverOAuth (serverUrl) {
-	let origin
-	try {
-		origin = new URL(serverUrl).origin
-	} catch (err) {
-		return null
+function parseWwwAuthenticate (header) {
+	if (!header) return {}
+	const matchResource = header.match(/resource_metadata="([^"]+)"/i) || header.match(/resource_metadata=([^, ]+)/i)
+	const matchAuthUri = header.match(/authorization_uri="([^"]+)"/i) || header.match(/authorization_uri=([^, ]+)/i)
+	const matchScope = header.match(/scope="([^"]+)"/i) || header.match(/scope=([^, ]+)/i)
+	return {
+		resourceMetadata: matchResource ? matchResource[1] : null,
+		authorizationUri: matchAuthUri ? matchAuthUri[1] : null,
+		scope: matchScope ? matchScope[1] : null
 	}
-	const endpoints = [
-		`${origin}/.well-known/oauth-authorization-server`,
-		`${origin}/.well-known/oauth-protected-resource`
-	]
-	for (const url of endpoints) {
+}
+
+async function fetchAuthServerMetadata (authServerUrl) {
+	const parsed = new URL(authServerUrl)
+	const origin = parsed.origin
+	const pathname = parsed.pathname.replace(/\/+$/, '')
+	const candidateUrls = []
+	if (pathname && pathname !== '') {
+		candidateUrls.push(`${origin}/.well-known/oauth-authorization-server${pathname}`)
+		candidateUrls.push(`${origin}/.well-known/openid-configuration${pathname}`)
+		candidateUrls.push(`${authServerUrl.replace(/\/+$/, '')}/.well-known/oauth-authorization-server`)
+		candidateUrls.push(`${authServerUrl.replace(/\/+$/, '')}/.well-known/openid-configuration`)
+	}
+	candidateUrls.push(`${origin}/.well-known/oauth-authorization-server`)
+	candidateUrls.push(`${origin}/.well-known/openid-configuration`)
+	for (const url of candidateUrls) {
 		try {
 			const res = await fetch(url)
-			if (res.ok) {
+			if (!res.ok) continue
+			const contentType = res.headers.get('content-type') || ''
+			if (contentType.includes('application/json') || contentType.includes('application/jwt')) {
 				const data = await res.json()
-				if (data && data.authorization_endpoint) {
-					return {
-						authorizationEndpoint: data.authorization_endpoint,
-						tokenEndpoint: data.token_endpoint || `${origin}/oauth/token`,
-						scopesSupported: data.scopes_supported || []
-					}
+				if (data && (data.authorization_endpoint || data.token_endpoint)) {
+					return data
 				}
 			}
-		} catch (err) {}
+		} catch (err) {
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.warn(`[oauth] Failed to fetch authorization server metadata from ${url}:`, err.message)
+			}
+		}
 	}
 	return null
 }
 
-async function exchangeOAuthCode (tokenEndpoint, code, redirectUri, codeVerifier) {
+async function discoverOAuth (serverUrl) {
+	const parsedUrl = new URL(serverUrl)
+	const origin = parsedUrl.origin
+	const pathname = parsedUrl.pathname.replace(/\/+$/, '')
+	let headerResourceMetadata = null
+	let headerAuthUri = null
+	let headerScope = null
+	let probeRes = await fetch(serverUrl, { method: 'GET' })
+	if (probeRes.status === 405) {
+		probeRes = await fetch(serverUrl, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+		})
+	}
+	const wwwAuth = probeRes.headers?.get?.('www-authenticate')
+	if (wwwAuth) {
+		const parsedAuth = parseWwwAuthenticate(wwwAuth)
+		headerResourceMetadata = parsedAuth.resourceMetadata
+		headerAuthUri = parsedAuth.authorizationUri
+		headerScope = parsedAuth.scope
+	}
+	const prmEndpoints = []
+	if (headerResourceMetadata) {
+		prmEndpoints.push(headerResourceMetadata)
+	}
+	if (pathname && pathname !== '') {
+		prmEndpoints.push(`${origin}/.well-known/oauth-protected-resource${pathname}`)
+		prmEndpoints.push(`${serverUrl.replace(/\/+$/, '')}/.well-known/oauth-protected-resource`)
+	}
+	prmEndpoints.push(`${origin}/.well-known/oauth-protected-resource`)
+	let prmData = null
+	for (const url of prmEndpoints) {
+		try {
+			const res = await fetch(url)
+			if (!res.ok) continue
+			const contentType = res.headers.get('content-type') || ''
+			if (contentType.includes('application/json') || contentType.includes('application/jwt')) {
+				const json = await res.json()
+				if (json && (json.authorization_servers || json.authorization_endpoint || json.resource)) {
+					prmData = json
+					break
+				}
+			}
+		} catch (err) {
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.warn(`[oauth] Failed to probe protected resource metadata from ${url}:`, err.message)
+			}
+		}
+	}
+	if (prmData) {
+		if (prmData.authorization_endpoint) {
+			return {
+				authorizationEndpoint: prmData.authorization_endpoint,
+				tokenEndpoint: prmData.token_endpoint || `${origin}/oauth/token`,
+				registrationEndpoint: prmData.registration_endpoint || null,
+				scopesSupported: prmData.scopes_supported || (headerScope ? [headerScope] : []),
+				resource: prmData.resource || serverUrl
+			}
+		}
+		if (Array.isArray(prmData.authorization_servers)) {
+			for (const authServer of prmData.authorization_servers) {
+				const authMeta = await fetchAuthServerMetadata(authServer)
+				if (authMeta?.authorization_endpoint) {
+					return {
+						authorizationEndpoint: authMeta.authorization_endpoint,
+						tokenEndpoint: authMeta.token_endpoint || `${new URL(authServer).origin}/oauth/token`,
+						registrationEndpoint: authMeta.registration_endpoint || null,
+						scopesSupported: prmData.scopes_supported || authMeta.scopes_supported || (headerScope ? [headerScope] : []),
+						resource: prmData.resource || serverUrl
+					}
+				}
+			}
+		}
+	}
+	const authMeta = await fetchAuthServerMetadata(serverUrl)
+	if (authMeta?.authorization_endpoint) {
+		return {
+			authorizationEndpoint: authMeta.authorization_endpoint,
+			tokenEndpoint: authMeta.token_endpoint || `${origin}/oauth/token`,
+			registrationEndpoint: authMeta.registration_endpoint || null,
+			scopesSupported: authMeta.scopes_supported || (headerScope ? [headerScope] : []),
+			resource: serverUrl
+		}
+	}
+	if (headerAuthUri) {
+		return {
+			authorizationEndpoint: headerAuthUri,
+			tokenEndpoint: `${origin}/oauth/token`,
+			registrationEndpoint: null,
+			scopesSupported: headerScope ? [headerScope] : [],
+			resource: serverUrl
+		}
+	}
+	return null
+}
+
+async function registerOAuthClient (registrationEndpoint, redirectUri) {
+	const res = await fetch(registrationEndpoint, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({
+			client_name: getAppName(),
+			redirect_uris: [redirectUri],
+			grant_types: ['authorization_code'],
+			response_types: ['code'],
+			token_endpoint_auth_method: 'none'
+		})
+	})
+	if (!res.ok) {
+		const text = await res.text().catch(() => '')
+		throw new Error(`Dynamic client registration failed (HTTP ${res.status}): ${text || res.statusText}`)
+	}
+	const data = await res.json()
+	if (!data?.client_id) {
+		throw new Error('Dynamic client registration response missing client_id')
+	}
+	return {
+		clientId: data.client_id,
+		clientSecret: data.client_secret || null
+	}
+}
+
+async function exchangeOAuthCode (tokenEndpoint, code, redirectUri, codeVerifier, clientId = null, clientSecret = null) {
 	const params = new URLSearchParams({
 		grant_type: 'authorization_code',
-		client_id: getAppName().toLowerCase(),
+		client_id: clientId || getAppName().toLowerCase(),
 		code,
 		redirect_uri: redirectUri,
 		code_verifier: codeVerifier
 	})
+	const headers = {
+		'Content-Type': 'application/x-www-form-urlencoded'
+	}
+	if (clientSecret) {
+		headers['Authorization'] = `Basic ${Buffer.from(`${clientId || getAppName().toLowerCase()}:${clientSecret}`).toString('base64')}`
+	}
 	const res = await fetch(tokenEndpoint, {
 		method: 'POST',
-		headers: {
-			'Content-Type': 'application/x-www-form-urlencoded'
-		},
+		headers,
 		body: params.toString()
 	})
 	if (!res.ok) {
