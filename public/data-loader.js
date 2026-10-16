@@ -5,6 +5,7 @@ class DataLoader extends EventTarget {
 
 	constructor (opts = {}) {
 		super()
+		Object.assign(this.sources, opts.sources || {})
 		let scheduled = false
 		const pendingUpdates = new Set()
 		const flushUpdates = () => {
