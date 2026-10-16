@@ -22,6 +22,33 @@ import './agent-notes/index.js'
 import './agent-test/index.js'
 import './not-found/index.js'
 
+const routes = [
+	[/^\/$/, 'x-home'],
+	[/^\/terms$/, 'x-terms'],
+	[/^\/privacy$/, 'x-privacy'],
+	[/^\/login$/, 'x-login'],
+	[/^\/login\/verify$/, 'x-login-verify'],
+	[/^\/account$/, 'x-account'],
+	[/^\/agents$/, 'x-agents-index'],
+	[/^\/agents\/new$/, 'x-agent-new'],
+	[/^\/agents\/(?<agentId>[^\/]+)\/settings$/, 'x-agent-settings'],
+	[/^\/agents\/(?<agentId>[^\/]+)\/team$/, 'x-agent-team'],
+	[/^\/agents\/(?<agentId>[^\/]+)\/notes$/, 'x-agent-notes'],
+	[/^\/agents\/(?<agentId>[^\/]+)\/test$/, 'x-agent-test'],
+	[/^\/agents\/(?<agentId>[^\/]+)\/interactions\/(?<interactionId>[^\/]+)$/, 'x-interaction-single'],
+	[/^\/agents\/(?<agentId>[^\/]+)$/, 'x-interactions-index']
+]
+
+function matchRoute (pathname) {
+	for (const [pattern, tag] of routes) {
+		const match = pathname.match(pattern)
+		if (match) {
+			return { tag, params: match.groups || {} }
+		}
+	}
+	return { tag: 'x-not-found', params: {} }
+}
+
 class App extends HTMLElement {
 	connectedCallback () {
 		setTimeout(() => {
@@ -35,51 +62,26 @@ class App extends HTMLElement {
 
 	render = () => {
 		const pathname = state.url.pathname
-		let view = null
-		if (pathname === '/') {
-			view = 'x-home'
-		} else if (pathname === '/terms') {
-			view = 'x-terms'
-		} else if (pathname === '/privacy') {
-			view = 'x-privacy'
-		} else if (pathname === '/login') {
-			view = 'x-login'
-		} else if (pathname === '/login/verify') {
-			view = 'x-login-verify'
-		} else if (pathname === '/account') {
-			view = 'x-account'
-		} else if (pathname === '/agents') {
-			view = 'x-agents-index'
-		} else if (pathname === '/agents/new') {
-			view = 'x-agent-new'
-		} else if (pathname.match(/^\/agents\/[^\/]+\/settings$/)) {
-			view = 'x-agent-settings'
-		} else if (pathname.match(/^\/agents\/[^\/]+\/team$/)) {
-			view = 'x-agent-team'
-		} else if (pathname.match(/^\/agents\/[^\/]+\/notes$/)) {
-			view = 'x-agent-notes'
-		} else if (pathname.match(/^\/agents\/[^\/]+\/test$/)) {
-			view = 'x-agent-test'
-		} else if (pathname.match(/^\/agents\/[^\/]+$/)) {
-			view = 'x-interactions-index'
-		} else if (pathname.match(/^\/agents\/[^\/]+\/interactions\/[^\/]+$/)) {
-			view = 'x-interaction-single'
-		} else {
-			view = 'x-not-found'
-		}
-		view = view.toUpperCase()
-		if (!this.view || this.view.nodeName !== view || (this.view.requiresPathnameMatch && this.view.requiresPathnameMatch !== pathname)) {
+		const { tag, params } = matchRoute(pathname)
+		const viewTag = tag.toUpperCase()
+		const sameTag = this.view && this.view.nodeName === viewTag
+		const paramsChanged = !sameTag || Object.keys(params).some(k => this.view[k] !== params[k])
+
+		if (!sameTag || paramsChanged) {
 			if (this.view) {
 				this.view.remove()
 			}
-			this.view = document.createElement(view)
+			this.view = document.createElement(tag)
+			Object.assign(this.view, params)
 			this.appendChild(this.view)
 			if (!state.url.hash) {
 				window.scrollTo(0, 0)
 			}
-			state.themeColor = this.view.themeColor
-			state.change()
+			if (this.view.themeColor) {
+				state.themeColor = this.view.themeColor
+			}
 		}
+
 		const hash = state.url.hash
 		if (hash && !this.isAnchored) {
 			this.isAnchored = true
