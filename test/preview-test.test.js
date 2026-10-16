@@ -6,7 +6,7 @@ import * as agents from '../api/agents.js'
 import * as voice from '../voice.js'
 import * as sms from '../sms.js'
 import * as interactions from '../interactions.js'
-import { dispatchApiRequest } from '../api/router.js'
+import { dispatchApiRequest } from '../rest.js'
 
 test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 	await t.test('generateTestPhone derives deterministic +1555 phone numbers based on seed', () => {

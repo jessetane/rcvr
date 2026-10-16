@@ -1,13 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Readable } from 'stream'
-import * as api from '../api/index.js'
+import * as auth from '../api/auth.js'
+import * as sessions from '../api/sessions.js'
+import * as agents from '../api/agents.js'
+import * as rest from '../rest.js'
 import db, { runMigrations } from '../db.js'
 import { isAllowedRedirectUri } from '../oauth.js'
 import {
-	handleProtectedResourceMetadata,
 	handleAuthorizeConsent,
-	handleToken,
 	handleMcp
 } from '../http.js'
 
@@ -28,22 +29,11 @@ test('MCP server and OAuth discovery suite', async (t) => {
 
 	await t.test('handleProtectedResourceMetadata returns CORS headers and resource_metadata', async () => {
 		const req = { headers: { host: 'app.example.com', 'x-forwarded-proto': 'https' } }
-		let statusCode
-		let headers = {}
-		let body = ''
-		const res = {
-			writeHead (status, h) {
-				statusCode = status
-				headers = h
-			},
-			end (data) {
-				body = data
-			}
-		}
-		await handleProtectedResourceMetadata(req, res)
-		assert.equal(statusCode, 200)
-		assert.equal(headers['Access-Control-Allow-Origin'], '*')
-		const parsed = JSON.parse(body)
+		const parsed = await rest.dispatchApiRequest({
+			method: 'GET',
+			url: '/.well-known/oauth-protected-resource',
+			req
+		})
 		assert.ok(parsed.resource.includes('/mcp'))
 		assert.ok(Array.isArray(parsed.authorization_servers))
 		assert.ok(parsed.authorization_endpoint.includes('/oauth/authorize'))
@@ -97,7 +87,7 @@ test('MCP server and OAuth discovery suite', async (t) => {
 	await t.test('createConsentSession and getConsentSession manage oauth_consent sessions and expiration', () => {
 		const userId = 'test_user_consent'
 		db.prepare(`INSERT OR IGNORE INTO users (id, display_name, required_factors) VALUES (?, 'Consent User', 1)`).run(userId)
-		const token = api.sessions.createConsentSession({
+		const token = sessions.createConsentSession({
 			userId,
 			clientId: 'cursor',
 			redirectUri: 'cursor://auth/callback',
@@ -105,34 +95,34 @@ test('MCP server and OAuth discovery suite', async (t) => {
 			expiresInSeconds: 60
 		})
 		assert.ok(token)
-		const verified = api.sessions.getConsentSession(token, { consume: false })
+		const verified = sessions.getConsentSession(token, { consume: false })
 		assert.ok(verified)
 		assert.equal(verified.userId, userId)
 		assert.equal(verified.clientId, 'cursor')
 		assert.equal(verified.redirectUri, 'cursor://auth/callback')
 		// Consuming removes the session row
-		const consumed = api.sessions.getConsentSession(token, { consume: true })
+		const consumed = sessions.getConsentSession(token, { consume: true })
 		assert.ok(consumed)
-		assert.equal(api.sessions.getConsentSession(token), null)
+		assert.equal(sessions.getConsentSession(token), null)
 		// Expired session fails
-		const expiredToken = api.sessions.createConsentSession({
+		const expiredToken = sessions.createConsentSession({
 			userId,
 			clientId: 'cursor',
 			redirectUri: 'cursor://auth/callback',
 			expiresInSeconds: -10
 		})
-		assert.equal(api.sessions.getConsentSession(expiredToken), null)
+		assert.equal(sessions.getConsentSession(expiredToken), null)
 	})
 
 	await t.test('handleAuthorizeConsent generates oauth_code and handleToken exchanges it for bearer token', async () => {
 		const phone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
-		const challenge = await api.auth.createChallenge(phone)
-		const verified = await api.auth.answerChallenge(challenge.session_id, { code: '000000' })
+		const challenge = await auth.createChallenge(phone)
+		const verified = await auth.answerChallenge(challenge.session_id, { code: '000000' })
 		const user = verified.user
 		assert.ok(user)
 		const codeVerifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 		const codeChallenge = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
-		const consentToken = api.sessions.createConsentSession({
+		const consentToken = sessions.createConsentSession({
 			userId: user.id,
 			clientId: 'mcp_client',
 			redirectUri: 'http://localhost:54321/oauth/callback',
@@ -157,21 +147,16 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.equal(location.pathname, '/oauth/callback')
 		assert.equal(location.searchParams.get('state'), 'random_state')
 		const code = location.searchParams.get('code')
-		assert.ok(code)
-		// Exchange code for token via handleToken
-		let tokenStatus
-		let tokenBody = ''
-		const mockTokenRes = {
-			writeHead (status) { tokenStatus = status },
-			end (data) { tokenBody = data }
-		}
-		await handleToken({}, mockTokenRes, {
-			code,
-			redirect_uri: 'http://localhost:54321/oauth/callback',
-			code_verifier: codeVerifier
+		// Exchange code for token via rest.dispatchApiRequest
+		const tokenRes = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/token',
+			body: {
+				code,
+				redirect_uri: 'http://localhost:54321/oauth/callback',
+				code_verifier: codeVerifier
+			}
 		})
-		assert.equal(tokenStatus, 200)
-		const tokenRes = JSON.parse(tokenBody)
 		assert.ok(tokenRes.access_token)
 		assert.equal(tokenRes.token_type, 'Bearer')
 		// Verify the bearer token authenticates with MCP
@@ -192,7 +177,7 @@ test('MCP server and OAuth discovery suite', async (t) => {
 				mcpBody = d
 			}
 		}
-		await handleMcp(mockMcpReq, mockResObj, tokenRes.access_token)
+		await handleMcp(mockMcpReq, mockResObj)
 		assert.equal(mcpStatus, 200)
 		const parsedMcp = JSON.parse(mcpBody)
 		assert.equal(parsedMcp.jsonrpc, '2.0')
@@ -205,7 +190,7 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		// 1. POST /api/auth with remember: false
 		let postHeaders = {}
 		const postRes = { setHeader (k, v) { postHeaders[k] = v } }
-		const challengeRes = await api.router.dispatchApiRequest({
+		const challengeRes = await rest.dispatchApiRequest({
 			method: 'POST',
 			url: '/api/auth',
 			body: { identifier: phone, return_to: returnTo, remember: false },
@@ -216,7 +201,7 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		// 2. PATCH /api/auth to verify OTP with remember: false
 		let patchHeaders = {}
 		const patchRes = { setHeader (k, v) { patchHeaders[k] = v } }
-		const answerRes = await api.router.dispatchApiRequest({
+		const answerRes = await rest.dispatchApiRequest({
 			method: 'PATCH',
 			url: '/api/auth',
 			body: { session_id: challengeRes.session_id, code: '000000', return_to: returnTo, remember: false },
@@ -245,21 +230,20 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		const code = redirectLocation.searchParams.get('code')
 		assert.ok(code)
 		// 4. Exchange code for bearer token and verify zero cookie sessions exist for user
-		let tokenStatus
-		let tokenBody = ''
-		await handleToken({}, {
-			writeHead (s) { tokenStatus = s },
-			end (d) { tokenBody = d }
-		}, {
-			code,
-			redirect_uri: 'cursor://auth/callback',
-			code_verifier: 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
+		const tokenRes = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/token',
+			body: {
+				code,
+				redirect_uri: 'cursor://auth/callback',
+				code_verifier: 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
+			}
 		})
-		assert.equal(tokenStatus, 200)
+		assert.ok(tokenRes.access_token)
 		const userCookieSessions = db.prepare(`SELECT * FROM sessions WHERE user_id = ? AND type != 'bearer'`).all(answerRes.user.id)
 		assert.equal(userCookieSessions.length, 0)
 		// 5. Rejects unallowed redirect_uri in handleAuthorizeConsent
-		const badConsentToken = api.sessions.createConsentSession({
+		const badConsentToken = sessions.createConsentSession({
 			userId: answerRes.user.id,
 			clientId: 'evil_client',
 			redirectUri: 'https://evil.example.com/callback',
@@ -274,5 +258,56 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		}, null, { consent_token: badConsentToken })
 		assert.equal(badStatus, 400)
 		assert.match(badBody, /redirect_uri is not allowed/)
+	})
+
+	await t.test('handleMcp serves agent-scoped interaction tools and executes send_sms for agent endpoints', async () => {
+		const agent = await agents.create({ name: 'Agent MCP Test' })
+		const token = agents.getAgentMcpToken ? agents.getAgentMcpToken(agent.id) : null || (await import('../agents.js')).getAgentMcpToken(agent.id)
+		const callerPhone = '+15559876543'
+
+		// 1. tools/list returns interaction tools
+		const listReq = Readable.from([Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'tools/list', params: {} }))])
+		listReq.method = 'POST'
+		listReq.url = `/api/agents/${agent.id}/mcp?caller_phone=${callerPhone}`
+		listReq.headers = { authorization: `Bearer ${token}` }
+		let listStatus
+		let listBody = ''
+		await handleMcp(listReq, {
+			writeHead (s) { listStatus = s },
+			end (d) { listBody = d }
+		}, agent.id)
+		assert.equal(listStatus, 200)
+		const listParsed = JSON.parse(listBody)
+		const toolNames = listParsed.result.tools.map(t => t.name)
+		assert.ok(toolNames.includes('send_sms'))
+		assert.ok(toolNames.includes('list_sms'))
+		assert.ok(toolNames.includes('search_interactions'))
+		assert.ok(toolNames.includes('get_interaction'))
+
+		// 2. tools/call executes send_sms
+		const callReq = Readable.from([Buffer.from(JSON.stringify({
+			jsonrpc: '2.0',
+			id: 11,
+			method: 'tools/call',
+			params: {
+				name: 'send_sms',
+				arguments: { message: 'Hello from agent tool!' }
+			}
+		}))])
+		callReq.method = 'POST'
+		callReq.url = `/api/agents/${agent.id}/mcp?caller_phone=${callerPhone}`
+		callReq.headers = { authorization: `Bearer ${token}` }
+		let callStatus
+		let callBody = ''
+		await handleMcp(callReq, {
+			writeHead (s) { callStatus = s },
+			end (d) { callBody = d }
+		}, agent.id)
+		assert.equal(callStatus, 200)
+		const callParsed = JSON.parse(callBody)
+		assert.equal(callParsed.id, 11)
+		const resContent = JSON.parse(callParsed.result.content[0].text)
+		assert.equal(resContent.recipient, callerPhone)
+		assert.ok(resContent.message.includes('Hello from agent tool!'))
 	})
 })

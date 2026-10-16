@@ -117,8 +117,17 @@ class DataLoader extends EventTarget {
 				}
 			}
 		}
-	} 
+	}
 
+	unwatchSource (name) {
+		const promise = this.cacheSource.get(name)
+		if (promise?.watchers) {
+			for (const watcher of Array.from(promise.watchers)) {
+				this.unwatch(name, watcher)
+			}
+		}
+		this.cacheSource.delete(name)
+	}
 	invalidate (sourceNames) {
 		if (sourceNames) {
 			if (!Array.isArray(sourceNames)) {

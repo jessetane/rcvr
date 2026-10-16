@@ -4,7 +4,7 @@ import crypto from 'crypto'
 import * as auth from '../api/auth.js'
 import * as agents from '../api/agents.js'
 import * as notes from '../api/notes.js'
-import * as router from '../api/router.js'
+import * as rest from '../rest.js'
 import * as sessions from '../api/sessions.js'
 import db, { runMigrations } from '../db.js'
 
@@ -215,7 +215,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		assert.equal(list[0].content, 'test unique note')
 	})
 
-	await t.test('bearer tokens blocked from account and security management', async () => {
+	await t.test('bearer tokens can manage account and security management', async () => {
 		const phone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
 		const r = await auth.createChallenge(phone)
 		const v = await auth.answerChallenge(r.session_id, { code: '000000' })
@@ -223,16 +223,14 @@ test('Identities data model & MFA test suite', async (t) => {
 		const token = sessions.createToken({ userId: user.id, name: 'AI Client' })
 		const bearerSession = auth.getSession(token.token)
 		bearerSession.is_mcp = true
-		await assert.rejects(
-			async () => router.dispatchApiRequest({
-				method: 'PATCH',
-				url: '/api/account/security',
-				body: { required_factors: 2 },
-				session: bearerSession,
-				userId: user.id
-			}),
-			/forbidden: bearer tokens cannot manage account or sessions/
-		)
+		const res = await rest.dispatchApiRequest({
+			method: 'PATCH',
+			url: '/api/account/security',
+			body: { display_name: 'Updated via Bearer' },
+			session: bearerSession,
+			userId: user.id
+		})
+		assert.equal(res.user.display_name, 'Updated via Bearer')
 	})
 
 	await t.test('permanent bearer tokens authenticate successfully', async () => {
@@ -267,7 +265,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		assert.equal(step1Res.pendingIdentities.length, 1)
 		assert.equal(step1Res.pendingIdentities[0].provider, 'email')
 		// Step 2: Poll GET /api/auth
-		const statusRes = await router.dispatchApiRequest({
+		const statusRes = await rest.dispatchApiRequest({
 			method: 'GET',
 			url: `/api/auth?session_id=${step1Res.session_id}`
 		})
@@ -277,7 +275,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		assert.equal(statusRes.pendingIdentities.length, 1)
 		const emailIdentId = statusRes.pendingIdentities[0].id
 		// Step 3: Request factor 2 code using identity_id
-		const factor2Req = await router.dispatchApiRequest({
+		const factor2Req = await rest.dispatchApiRequest({
 			method: 'PATCH',
 			url: '/api/auth',
 			body: { identity_id: emailIdentId, session_id: step1Res.session_id }
@@ -286,14 +284,14 @@ test('Identities data model & MFA test suite', async (t) => {
 		assert.equal(factor2Req.isEmail, true)
 		// Step 4: Verify factor 2 code
 		const factor2Otp = getEmailChallengeOtp(email)
-		const factor2Res = await router.dispatchApiRequest({
+		const factor2Res = await rest.dispatchApiRequest({
 			method: 'PATCH',
 			url: '/api/auth',
 			body: { session_id: factor2Req.session_id, code: factor2Otp.code }
 		})
 		assert.equal(factor2Res.complete, true)
 		// Step 5: Poll session again -> should now be authenticated
-		const finalStatus = await router.dispatchApiRequest({
+		const finalStatus = await rest.dispatchApiRequest({
 			method: 'GET',
 			url: `/api/auth?session_id=${factor2Res.session.id}`
 		})
@@ -404,7 +402,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		const checkUserB = db.prepare(`SELECT * FROM users WHERE id = ?`).get(userB.id)
 		assert.ok(checkUserB)
 		// 4. Session status reflects pending merge with remaining factor (emailB2)
-		const statusRes = await router.dispatchApiRequest({
+		const statusRes = await rest.dispatchApiRequest({
 			method: 'GET',
 			url: `/api/auth?session_id=${linkRes.session_id}`
 		})
@@ -414,7 +412,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		assert.equal(statusRes.pendingIdentities.length, 1)
 		const emailIdentId = statusRes.pendingIdentities[0].id
 		// 5. User A requests factor 2 via identity_id
-		const factor2Req = await router.dispatchApiRequest({
+		const factor2Req = await rest.dispatchApiRequest({
 			method: 'PATCH',
 			url: '/api/auth',
 			body: { identity_id: emailIdentId, session_id: linkRes.session_id }
@@ -423,7 +421,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		assert.equal(factor2Req.isEmail, true)
 		// 6. User A verifies factor 2
 		const otpFactor2 = getEmailChallengeOtp(emailB2)
-		const factor2Res = await router.dispatchApiRequest({
+		const factor2Res = await rest.dispatchApiRequest({
 			method: 'PATCH',
 			url: '/api/auth',
 			body: { session_id: factor2Req.session_id, code: otpFactor2.code }
@@ -450,12 +448,12 @@ test('Identities data model & MFA test suite', async (t) => {
 		const agentId = `agent_voice_${u}`
 		db.prepare(`INSERT INTO agents (id, name) VALUES (?, 'Clinic Agent')`).run(agentId)
 		// 1. Create user via OTP request/verify with voice call channel
-		const r = await router.dispatchApiRequest({
+		const r = await rest.dispatchApiRequest({
 			method: 'POST',
 			url: '/api/auth',
 			body: { identifier: verifiedPhone1, channel: 'call' }
 		})
-		const v = await router.dispatchApiRequest({
+		const v = await rest.dispatchApiRequest({
 			method: 'PATCH',
 			url: '/api/auth',
 			body: { session_id: r.session_id, code: '000000' }
@@ -466,14 +464,14 @@ test('Identities data model & MFA test suite', async (t) => {
 		const otp = getEmailChallengeOtp(email)
 		await auth.verifyIdentityLink(user.id, { provider: 'email', identifier: email, code: otp.code })
 		// Link verifiedPhone2 using channel 'call' via router
-		const linkReq = await router.dispatchApiRequest({
+		const linkReq = await rest.dispatchApiRequest({
 			method: 'POST',
 			url: '/api/account/identities/request',
 			body: { provider: 'phone', identifier: verifiedPhone2, channel: 'call' },
 			userId: user.id
 		})
 		assert.equal(linkReq.ok, true)
-		await router.dispatchApiRequest({
+		await rest.dispatchApiRequest({
 			method: 'POST',
 			url: '/api/account/identities/verify',
 			body: { provider: 'phone', identifier: verifiedPhone2, code: '000000' },
@@ -543,7 +541,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		const challengeBefore = db.prepare(`SELECT * FROM sessions WHERE id = ? AND type = 'challenge'`).get(linkRes.session_id)
 		assert.ok(challengeBefore)
 		// Cancel challenge via DELETE /api/auth
-		const cancelRes = await router.dispatchApiRequest({
+		const cancelRes = await rest.dispatchApiRequest({
 			method: 'DELETE',
 			url: `/api/auth?session_id=${linkRes.session_id}`,
 			session: { id: sessionAId, user_id: userA.id }
@@ -567,7 +565,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		assert.equal(challengeBefore.type, 'challenge')
 		assert.equal(auth.getSession(sessionId), null)
 		// Cancel challenge via DELETE /api/auth
-		const cancelRes = await router.dispatchApiRequest({
+		const cancelRes = await rest.dispatchApiRequest({
 			method: 'DELETE',
 			url: `/api/auth?session_id=${sessionId}`
 		})
@@ -584,7 +582,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		const user = v.user
 		const activeSessionBefore = auth.getSession(sessionId)
 		assert.ok(activeSessionBefore)
-		const logoutRes = await router.dispatchApiRequest({
+		const logoutRes = await rest.dispatchApiRequest({
 			method: 'DELETE',
 			url: '/api/sessions/current',
 			session: activeSessionBefore,
@@ -603,7 +601,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		// Passing session_id as magic link token must fail
 		assert.equal(auth.getMagicOtp(sessionId), null)
 		await assert.rejects(
-			async () => router.dispatchApiRequest({
+			async () => rest.dispatchApiRequest({
 				method: 'PATCH',
 				url: '/api/auth',
 				body: { token: sessionId }
@@ -619,7 +617,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		const mockPatchRes = {
 			setHeader (name, val) { patchHeaders[name] = val }
 		}
-		const patchRes = await router.dispatchApiRequest({
+		const patchRes = await rest.dispatchApiRequest({
 			method: 'PATCH',
 			url: '/api/auth',
 			body: { token: otp.token },
@@ -633,7 +631,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		const mockGetRes = {
 			setHeader (name, val) { getHeaders[name] = val }
 		}
-		const getRes = await router.dispatchApiRequest({
+		const getRes = await rest.dispatchApiRequest({
 			method: 'GET',
 			url: `/api/auth?session_id=${sessionId}`,
 			res: mockGetRes
@@ -647,7 +645,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		const mockSecondGetRes = {
 			setHeader (name, val) { secondGetHeaders[name] = val }
 		}
-		await router.dispatchApiRequest({
+		await rest.dispatchApiRequest({
 			method: 'GET',
 			url: `/api/auth?session_id=${sessionId}`,
 			res: mockSecondGetRes

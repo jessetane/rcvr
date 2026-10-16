@@ -4,7 +4,7 @@ import db from '../db.js'
 import * as agents from '../api/agents.js'
 import { activateAgent, provisionAgentPhone } from '../agents.js'
 import * as sessions from '../api/sessions.js'
-import { dispatchApiRequest, getApiSpec } from '../api/router.js'
+import { dispatchApiRequest, getApiSpec } from '../rest.js'
 import { handleMcp } from '../http.js'
 import { Readable } from 'stream'
 
@@ -196,7 +196,7 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 			params: { uri: 'mcp://api/spec' }
 		}))])
 		mcpReq.method = 'POST'
-		mcpReq.headers = {}
+		mcpReq.headers = { authorization: `Bearer ${mcpToken.token}` }
 		let mcpStatus
 		let mcpBody = ''
 		const mcpRes = {
@@ -207,7 +207,7 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 				mcpBody = d
 			}
 		}
-		await handleMcp(mcpReq, mcpRes, mcpToken.token)
+		await handleMcp(mcpReq, mcpRes)
 		assert.equal(mcpStatus, 200)
 		const parsed = JSON.parse(mcpBody)
 		assert.equal(parsed.id, 42)

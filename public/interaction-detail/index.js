@@ -133,8 +133,10 @@ class InteractionDetail extends HTMLElement {
 		if (!ok) return
 		const interactionKey = `interaction/${agentId}/${interactionId}`
 		const interactionsKey = `interactions/${agentId}`
-		state.data.invalidate([interactionsKey, interactionKey])
+		state.data.invalidate([interactionsKey])
 		if (method === 'DELETE') {
+			state.removeEventListener('change', this.render)
+			state.data.unwatchSource(interactionKey)
 			this.dispatchEvent(new Event('delete'))
 			return
 		}

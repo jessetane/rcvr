@@ -10,6 +10,7 @@ export {
 	parseUA,
 	escapeHtml,
 	safeReturnTo,
+	parseCookies,
 	resolveTemplate,
 	resolveFieldFallback,
 	maskIdentifier,
@@ -19,7 +20,8 @@ export {
 	getCompanyName,
 	getCompanyShortName,
 	getCompanyUrl,
-	getCompanyEmail
+	getCompanyEmail,
+	getBaseUrl
 }
 
 function getAppName () {
@@ -50,6 +52,16 @@ function getCompanyUrl () {
 function getCompanyEmail () {
 	const val = typeof process !== 'undefined' ? process.env?.COMPANY_EMAIL : document.querySelector('meta[name="company-email"]')?.content
 	return val || 'info@example.com'
+}
+
+function getBaseUrl (req) {
+	if (typeof process !== 'undefined' && process.env?.APP_URL) return process.env.APP_URL.replace(/\/+$/, '')
+	if (req && req.headers?.host) {
+		const host = req.headers.host
+		const proto = req.headers['x-forwarded-proto'] || (host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https')
+		return `${proto}://${host}`
+	}
+	return 'http://localhost:8080'
 }
 
 function escapeHtml (str) {
@@ -293,4 +305,21 @@ function validateAndNormalizeIdentifier (raw) {
 		throw err
 	}
 	return { provider: 'phone', identifier: clean }
+}
+
+function parseCookies (cookieHeader = '') {
+	const cookies = {}
+	if (!cookieHeader) return cookies
+	const headerStr = typeof cookieHeader === 'object' && cookieHeader?.headers ? (cookieHeader.headers.cookie || '') : String(cookieHeader)
+	headerStr.split(';').forEach(c => {
+		const [k, ...v] = c.trim().split('=')
+		if (k) {
+			try {
+				cookies[k] = decodeURIComponent(v.join('='))
+			} catch (e) {
+				cookies[k] = v.join('=')
+			}
+		}
+	})
+	return cookies
 }

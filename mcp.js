@@ -1,12 +1,121 @@
 import RpcEngine from 'rpc-engine'
 import { getAppName } from './util.js'
+import * as rest from './rest.js'
+import * as apiInteractions from './api/interactions.js'
 
 export {
 	fetchMcpTools,
 	callMcpTool,
-	dispatchMcpRpc,
+	getPrincipalTools,
+	interactionTools,
+	dispatchMcp,
 	formatMcpContent,
 	formatMcpError
+}
+
+const apiHttpTool = {
+	name: 'api_http',
+	description: 'Make HTTP requests directly to the REST API. Automatically attaches the user\'s authorization credentials.',
+	inputSchema: {
+		type: 'object',
+		properties: {
+			url: {
+				type: 'string',
+				description: 'Relative API path (e.g. "/api/agents", "/api/agents/xyz/notes", "/api/interactions?limit=10").'
+			},
+			method: {
+				type: 'string',
+				description: 'HTTP method (GET, POST, PUT, PATCH, DELETE). Defaults to GET.'
+			},
+			body: {
+				type: ['object', 'string'],
+				description: 'JSON body object or payload for POST/PUT/PATCH requests.'
+			},
+			headers: {
+				type: 'object',
+				description: 'Optional additional HTTP headers to include with the request.'
+			}
+		},
+		required: ['url']
+	}
+}
+
+const interactionTools = [
+	{
+		name: 'send_sms',
+		description: 'Sends an SMS text message directly to the caller on the line (e.g. sending a portal link, intake form, address, or confirmation).',
+		capability: 'interactions:write',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				message: {
+					type: 'string',
+					description: 'The text message body to send to the caller.'
+				}
+			},
+			required: ['message']
+		},
+		handler: (args, context) => apiInteractions.sendSms(args, context)
+	},
+	{
+		name: 'list_sms',
+		description: 'Retrieves all SMS/MMS messages (texts and photo descriptions) sent by the caller during the active call.',
+		capability: 'interactions:read',
+		inputSchema: {
+			type: 'object',
+			properties: {}
+		},
+		handler: (args, context) => apiInteractions.listSms(args, context)
+	},
+	{
+		name: 'search_interactions',
+		description: 'Searches previous interaction history and extracted records for this caller by keyword or topic.',
+		capability: 'interactions:read',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				query: {
+					type: 'string',
+					description: 'Search terms or topic to find in previous interactions (e.g. "appointment", "medication refill", "insurance").'
+				},
+				limit: {
+					type: 'integer',
+					description: 'Maximum number of past interactions to return (default: 4, max: 10).'
+				}
+			}
+		},
+		handler: (args, context) => apiInteractions.searchInteractions(args, context)
+	},
+	{
+		name: 'get_interaction',
+		description: 'Retrieves the full detail of one previous interaction for this caller (all messages, images as descriptions, and tool calls). Use an id returned by search_interactions.',
+		capability: 'interactions:read',
+		inputSchema: {
+			type: 'object',
+			properties: {
+				id: {
+					type: 'string',
+					description: 'The interaction id string from a search_interactions result.'
+				}
+			},
+			required: ['id']
+		},
+		handler: (args, context) => apiInteractions.getInteraction(args, context)
+	}
+]
+
+function getPrincipalTools (context = {}) {
+	if (context.agentId) {
+		return interactionTools.map(t => ({
+			name: t.name,
+			description: t.description,
+			inputSchema: t.inputSchema
+		}))
+	}
+	if (context.userId) {
+		return [apiHttpTool]
+	}
+	return []
 }
 
 function formatMcpContent (result) {
@@ -23,7 +132,16 @@ function formatMcpError (err) {
 	}
 }
 
-async function dispatchMcpRpc (body, { name = getAppName().toLowerCase(), version = '1.0.0', tools = [], resources = null, executeTool, readResource } = {}) {
+async function dispatchMcp (body, context = {}) {
+	const tools = getPrincipalTools(context)
+	const resources = context.userId ? [
+		{
+			uri: 'mcp://api/spec',
+			name: 'REST API Specification',
+			description: 'OpenAPI 3.0 specification for all REST endpoints accessible via the api_http tool.',
+			mimeType: 'application/json'
+		}
+	] : null
 	return new Promise(async resolve => {
 		let sent = false
 		const rpc = new RpcEngine({
@@ -54,7 +172,7 @@ async function dispatchMcpRpc (body, { name = getAppName().toLowerCase(), versio
 				return {
 					protocolVersion: '2024-11-05',
 					capabilities,
-					serverInfo: { name, version }
+					serverInfo: { name: getAppName().toLowerCase(), version: '1.0.0' }
 				}
 			},
 			'notifications/initialized' () {
@@ -64,7 +182,7 @@ async function dispatchMcpRpc (body, { name = getAppName().toLowerCase(), versio
 				return {}
 			},
 			'tools/list' () {
-				return { tools: typeof tools === 'function' ? tools() : tools }
+				return { tools }
 			},
 			async 'tools/call' (params) {
 				const toolName = params?.name
@@ -72,11 +190,25 @@ async function dispatchMcpRpc (body, { name = getAppName().toLowerCase(), versio
 				if (!toolName || typeof toolName !== 'string') {
 					return { isError: true, content: [{ type: 'text', text: 'Tool name is required' }] }
 				}
-				if (!executeTool) {
-					return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${toolName}` }] }
-				}
 				try {
-					const res = await executeTool(toolName, args)
+					let res
+					if (context.userId && toolName === 'api_http') {
+						const rawUrl = args.url || ''
+						if (!rawUrl) throw new Error('url is required')
+						const method = (args.method || 'GET').toUpperCase()
+						res = await rest.dispatchApiRequest({
+							method,
+							url: rawUrl,
+							body: args.body || {},
+							userId: context.userId
+						})
+					} else {
+						const tool = interactionTools.find(t => t.name === toolName)
+						if (!tool) {
+							throw new Error(`Tool "${toolName}" not found`)
+						}
+						res = await tool.handler(args, context)
+					}
 					if (res && typeof res === 'object' && (Array.isArray(res.content) || res.isError !== undefined)) {
 						return res
 					}
@@ -87,16 +219,23 @@ async function dispatchMcpRpc (body, { name = getAppName().toLowerCase(), versio
 			}
 		}
 		if (resources) {
-			methods['resources/list'] = () => ({
-				resources: typeof resources === 'function' ? resources() : resources
-			})
+			methods['resources/list'] = () => ({ resources })
 			methods['resources/read'] = async params => {
-				if (!readResource) {
-					const err = new Error(`Resource not found: ${params?.uri}`)
-					err.status = 404
-					throw err
+				const uri = params?.uri
+				if (uri === 'mcp://api/spec' || uri === 'mcp://api/openapi.json') {
+					return {
+						contents: [
+							{
+								uri,
+								mimeType: 'application/json',
+								text: JSON.stringify(rest.getApiSpec(), null, '\t')
+							}
+						]
+					}
 				}
-				return await readResource(params?.uri, params)
+				const err = new Error(`Resource not found: ${uri}`)
+				err.status = 404
+				throw err
 			}
 		}
 		rpc.methods = methods

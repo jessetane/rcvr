@@ -4,7 +4,7 @@ import db from '../db.js'
 import * as phone from '../phone.js'
 import * as apiAgents from '../api/agents.js'
 import * as agents from '../agents.js'
-import { dispatchApiRequest } from '../api/router.js'
+import { dispatchApiRequest } from '../rest.js'
 
 test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 	await t.test('searchAvailableNumbers validates 3-digit area code', async () => {

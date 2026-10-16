@@ -14,7 +14,7 @@ import {
 	releasePhoneNumber,
 	listMessagingServicePhoneNumbers
 } from './phone.js'
-import { fetchMcpTools, callMcpTool, formatMcpContent, formatMcpError } from './mcp.js'
+import { fetchMcpTools, callMcpTool, formatMcpContent, formatMcpError, getPrincipalTools, interactionTools } from './mcp.js'
 import { getAppName, parseDate, escapeHtml } from './util.js'
 import { notifyChange } from './events.js'
 import { setupOrMigrateAgent, getProvider } from './voice.js'
@@ -44,8 +44,6 @@ export {
 	removeMcpServer,
 	getAgentMcpToken,
 	getMcpServers,
-	inCallTools,
-	executeInCallTool,
 	getTools,
 	executeTool
 }
@@ -590,139 +588,11 @@ function getMcpServers (agentId) {
 	return servers
 }
 
-const inCallTools = [
-	{
-		name: 'send_sms',
-		description: 'Sends an SMS text message directly to the caller on the line (e.g. sending a portal link, intake form, address, or confirmation).',
-		inputSchema: {
-			type: 'object',
-			properties: {
-				message: {
-					type: 'string',
-					description: 'The text message body to send to the caller.'
-				}
-			},
-			required: ['message']
-		}
-	},
-	{
-		name: 'list_sms',
-		description: 'Retrieves all SMS/MMS messages (texts and photo descriptions) sent by the caller during the active call.',
-		inputSchema: {
-			type: 'object',
-			properties: {}
-		}
-	},
-	{
-		name: 'search_interactions',
-		description: 'Searches previous interaction history and extracted records for this caller by keyword or topic.',
-		inputSchema: {
-			type: 'object',
-			properties: {
-				query: {
-					type: 'string',
-					description: 'Search terms or topic to find in previous interactions (e.g. "appointment", "medication refill", "insurance").'
-				},
-				limit: {
-					type: 'integer',
-					description: 'Maximum number of past interactions to return (default: 4, max: 10).'
-				}
-			}
-		}
-	},
-	{
-		name: 'get_interaction',
-		description: 'Retrieves the full detail of one previous interaction for this caller (all messages, images as descriptions, and tool calls). Use an id returned by search_interactions.',
-		inputSchema: {
-			type: 'object',
-			properties: {
-				id: {
-					type: 'string',
-					description: 'The interaction id string from a search_interactions result.'
-				}
-			},
-			required: ['id']
-		}
-	}
-]
-
-function resolveCallerPhone (contextPhone) {
-	if (!contextPhone || typeof contextPhone !== 'string' || contextPhone.includes('{{')) return null
-	try {
-		return normalizePhone(contextPhone.trim())
-	} catch (e) {
-		return null
-	}
-}
-
-const noCallerError = { error: 'Caller phone number is unavailable (blocked or unknown caller ID), so this tool cannot be used on this call.' }
-
-const inCallToolHandlers = {
-	async send_sms (args = {}, { agentId, callerPhone }) {
-		const phone = resolveCallerPhone(callerPhone)
-		if (!phone) return noCallerError
-		const result = await sms.sendSms(agentId, phone, args.message)
-		if (!result.error) {
-			const activeVoice = await interactions.getActiveVoiceInteraction(agentId, phone)
-			if (activeVoice) {
-				const parsed = parseDate(activeVoice.created_at)
-				const startTime = parsed && !isNaN(parsed.getTime()) ? parsed.getTime() : Date.now()
-				const timeOffset = Math.max(0, Math.round((Date.now() - startTime) / 1000))
-				interactions.insertMessage({
-					interaction_id: activeVoice.id,
-					channel: 'sms',
-					role: 'agent',
-					type: 'text',
-					content: result.message || args.message,
-					time_offset_seconds: timeOffset
-				})
-				db.prepare(`UPDATE interactions SET updated_at = datetime('now') WHERE id = ?`).run(activeVoice.id)
-				notifyChange({ agentId, interactionId: activeVoice.id })
-			}
-		}
-		return result
-	},
-	async list_sms (args = {}, { agentId, callerPhone }) {
-		const phone = resolveCallerPhone(callerPhone)
-		if (!phone) return noCallerError
-		return await interactions.listActiveSms(agentId, phone)
-	},
-	async search_interactions (args = {}, { agentId, callerPhone, interactionId }) {
-		const phone = resolveCallerPhone(callerPhone)
-		if (!phone) return noCallerError
-		return interactions.searchInteractions(agentId, phone, {
-			query: args.query,
-			limit: args.limit,
-			...(interactionId ? { excludeId: interactionId } : {})
-		})
-	},
-	async get_interaction (args = {}, { agentId, callerPhone }) {
-		const phone = resolveCallerPhone(callerPhone)
-		if (!phone) return noCallerError
-		return interactions.getInteractionForCaller(agentId, phone, args.id)
-	}
-}
-
-async function executeInCallTool (name, args = {}, context = {}) {
-	if (!name || typeof name !== 'string') {
-		return { isError: true, content: [{ type: 'text', text: 'Tool name is required' }] }
-	}
-	const handler = inCallToolHandlers[name]
-	if (!handler) {
-		return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name}` }] }
-	}
-	try {
-		const result = await handler(args, context)
-		return { content: formatMcpContent(result) }
-	} catch (err) {
-		return formatMcpError(err)
-	}
-}
-
 async function getTools (agentId) {
 	const servers = getMcpServers(agentId)
 	const toolMap = {}
-	for (const tool of inCallTools) {
+	const builtins = getPrincipalTools({ agentId })
+	for (const tool of builtins) {
 		toolMap[tool.name] = {
 			name: tool.name,
 			description: tool.description || '',
@@ -758,22 +628,12 @@ async function getTools (agentId) {
 }
 
 async function executeTool (agentId, toolName, args = {}, callerPhone = null, extraContext = {}) {
-	const isBuiltIn = inCallTools.some(t => t.name === toolName)
+	const builtins = getPrincipalTools({ agentId })
+	const isBuiltIn = builtins.some(t => t.name === toolName)
 	if (isBuiltIn) {
-		const result = await executeInCallTool(toolName, args, { ...extraContext, agentId, callerPhone })
-		if (result?.isError) {
-			const errMsg = result.content?.[0]?.text || 'Tool execution failed'
-			throw new Error(errMsg)
-		}
-		const text = result.content?.[0]?.text
-		if (text) {
-			try {
-				return JSON.parse(text)
-			} catch (e) {
-				return text
-			}
-		}
-		return result
+		const tool = interactionTools.find(t => t.name === toolName)
+		if (!tool) throw new Error(`Tool "${toolName}" not found`)
+		return await tool.handler(args, { ...extraContext, agentId, callerPhone })
 	}
 	const allTools = await getTools(agentId)
 	const tool = allTools[toolName]

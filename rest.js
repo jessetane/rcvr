@@ -1,27 +1,27 @@
 import fs from 'fs'
-import db from '../db.js'
-import { notifyChange } from '../events.js'
-import { getAppName, getAppDescription } from '../util.js'
-import { fetchMcpTools, formatMcpContent, formatMcpError } from '../mcp.js'
-import { discoverOAuth } from '../oauth.js'
-import * as auth from './auth.js'
-import * as account from './account.js'
-import * as sessions from './sessions.js'
-import * as agents from './agents.js'
-import * as notes from './notes.js'
-import * as templates from './templates.js'
-import * as interactions from '../interactions.js'
-import * as voice from '../voice.js'
-import * as sms from '../sms.js'
-import * as stripe from '../stripe.js'
+import db from './db.js'
+import { notifyChange } from './events.js'
+import { getAppName, getAppDescription, parseCookies, getBaseUrl } from './util.js'
+import { fetchMcpTools } from './mcp.js'
+import { discoverOAuth, getProtectedResourceMetadata, getAuthServerMetadata } from './oauth.js'
+import * as auth from './api/auth.js'
+import * as account from './api/account.js'
+import * as sessions from './api/sessions.js'
+import * as agents from './api/agents.js'
+import * as notes from './api/notes.js'
+import * as templates from './api/templates.js'
+import * as interactions from './interactions.js'
+import * as voice from './voice.js'
+import * as sms from './sms.js'
+import * as stripe from './stripe.js'
 import {
 	getUsage,
 	listMcpServers,
 	addMcpServer,
 	removeMcpServer,
 	syncVoiceTools
-} from '../agents.js'
-import { searchAvailableNumbers } from '../phone.js'
+} from './agents.js'
+import { searchAvailableNumbers } from './phone.js'
 
 export {
 	ROLE_CAPABILITIES,
@@ -30,12 +30,10 @@ export {
 	checkCapability,
 	routes,
 	dispatchApiRequest,
-	getApiSpec,
-	apiHttpTool,
-	executeTopLevelMcpTool
+	getApiSpec
 }
 
-const packageJson = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const packageJson = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const version = packageJson.version || '1.0.0'
 
 const ROLE_CAPABILITIES = {
@@ -58,58 +56,6 @@ const ROLE_CAPABILITIES = {
 		'mcp:read',
 		'voice:read'
 	]
-}
-
-const apiHttpTool = {
-	name: 'api_http',
-	description: 'Make HTTP requests directly to the REST API. Automatically attaches the user\'s authorization credentials.',
-	inputSchema: {
-		type: 'object',
-		properties: {
-			url: {
-				type: 'string',
-				description: 'Relative API path (e.g. "/api/agents", "/api/agents/xyz/notes", "/api/interactions?limit=10").'
-			},
-			method: {
-				type: 'string',
-				description: 'HTTP method (GET, POST, PUT, PATCH, DELETE). Defaults to GET.'
-			},
-			body: {
-				type: ['object', 'string'],
-				description: 'JSON body object or payload for POST/PUT/PATCH requests.'
-			},
-			headers: {
-				type: 'object',
-				description: 'Optional additional HTTP headers to include with the request.'
-			}
-		},
-		required: ['url']
-	}
-}
-
-async function executeTopLevelMcpTool (name, args = {}, context = {}) {
-	if (!name || typeof name !== 'string') {
-		return { isError: true, content: [{ type: 'text', text: 'Tool name is required' }] }
-	}
-	if (name !== 'api_http') {
-		return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name}` }] }
-	}
-	try {
-		const rawUrl = args.url || ''
-		if (!rawUrl) {
-			throw new Error('url is required')
-		}
-		const method = (args.method || 'GET').toUpperCase()
-		const result = await dispatchApiRequest({
-			method,
-			url: rawUrl,
-			body: args.body || {},
-			userId: context.userId
-		})
-		return { content: formatMcpContent(result) }
-	} catch (err) {
-		return formatMcpError(err)
-	}
 }
 
 function userHasCapability (userCapabilities, requiredCapability) {
@@ -138,13 +84,6 @@ function checkCapability ({ userId, agentId, capability, targetUserId, session }
 		err.status = 401
 		throw err
 	}
-	if (session?.is_mcp || session?.type === 'bearer') {
-		if (capability.startsWith('account:') || capability.startsWith('sessions:')) {
-			const err = new Error('forbidden: bearer tokens cannot manage account or sessions')
-			err.status = 403
-			throw err
-		}
-	}
 	if (capability === 'user' || capability === 'agent:list' || capability === 'voice:read' || capability.startsWith('sessions:') || capability.startsWith('account:')) {
 		return true
 	}
@@ -165,16 +104,6 @@ function checkCapability ({ userId, agentId, capability, targetUserId, session }
 	const err = new Error('forbidden')
 	err.status = 403
 	throw err
-}
-
-function parseCookies (cookieHeader = '') {
-	const cookies = {}
-	if (!cookieHeader) return cookies
-	cookieHeader.split(';').forEach(c => {
-		const [k, ...v] = c.trim().split('=')
-		if (k) cookies[k] = decodeURIComponent(v.join('='))
-	})
-	return cookies
 }
 
 const routes = [
@@ -319,6 +248,51 @@ const routes = [
 			const targetId = query?.session_id || body?.session_id || cookies.session_id || null
 			return auth.cancelChallenge(targetId, userId || session?.user_id || null)
 		}
+	},
+	{
+		method: 'POST',
+		path: '/oauth/token',
+		capability: 'public',
+		spec: false,
+		summary: 'OAuth token endpoint',
+		description: 'Exchanges an authorization code or refresh token for a bearer token.',
+		handler: async ({ body }) => auth.exchangeOAuthToken(body)
+	},
+	{
+		method: 'POST',
+		path: '/oauth/revoke',
+		capability: 'public',
+		spec: false,
+		summary: 'OAuth token revocation endpoint',
+		description: 'Revokes a bearer token.',
+		handler: async ({ body }) => {
+			if (!body?.token) {
+				const err = new Error('Missing token parameter')
+				err.code = 'invalid_request'
+				err.status = 400
+				throw err
+			}
+			sessions.revokeToken(body.token)
+			return { ok: true }
+		}
+	},
+	{
+		method: 'GET',
+		path: '/.well-known/oauth-protected-resource',
+		capability: 'public',
+		spec: false,
+		summary: 'OAuth protected resource metadata',
+		description: 'Returns RFC 9728 OAuth 2.0 Protected Resource Metadata.',
+		handler: async ({ req }) => getProtectedResourceMetadata(getBaseUrl(req))
+	},
+	{
+		method: 'GET',
+		path: '/.well-known/oauth-authorization-server',
+		capability: 'public',
+		spec: false,
+		summary: 'OAuth authorization server metadata',
+		description: 'Returns RFC 8414 OAuth 2.0 Authorization Server Metadata.',
+		handler: async ({ req }) => getAuthServerMetadata(getBaseUrl(req))
 	},
 	{
 		method: 'GET',
@@ -881,6 +855,57 @@ const routes = [
 	},
 	{
 		method: 'GET',
+		path: '/api/agents/:agentId/mcp-servers/oauth/start',
+		capability: '*',
+		summary: 'Initiate MCP OAuth flow',
+		description: 'Initiates OAuth PKCE authorization flow for a third-party MCP server.',
+		parameters: {
+			query: {
+				url: { type: 'string', required: true, description: 'MCP server URL' }
+			}
+		},
+		handler: async ({ params, query, req, res }) => {
+			const mcpUrl = query?.url
+			const { redirectUrl } = await agents.startMcpServerOAuth(params.agentId, mcpUrl, getBaseUrl(req))
+			if (res) {
+				res.statusCode = 302
+				res.setHeader('Location', redirectUrl)
+				res.end()
+				return null
+			}
+			return { redirectUrl }
+		}
+	},
+	{
+		method: 'GET',
+		path: '/api/mcp/oauth/callback',
+		capability: 'public',
+		summary: 'Complete MCP OAuth flow',
+		description: 'Completes OAuth token exchange from third-party MCP server callback.',
+		parameters: {
+			query: {
+				code: { type: 'string' },
+				state: { type: 'string' },
+				error: { type: 'string' }
+			}
+		},
+		handler: async ({ query, res }) => {
+			const { redirectPath } = await agents.completeMcpServerOAuth({
+				code: query?.code,
+				state: query?.state,
+				error: query?.error
+			})
+			if (res) {
+				res.statusCode = 302
+				res.setHeader('Location', redirectPath)
+				res.end()
+				return null
+			}
+			return { redirectPath }
+		}
+	},
+	{
+		method: 'GET',
 		path: '/api/plans',
 		capability: 'public',
 		summary: 'List subscription plans and pricing',
@@ -1091,6 +1116,7 @@ async function dispatchApiRequest ({ method = 'GET', url = '', body = {}, sessio
 function getApiSpec () {
 	const paths = {}
 	for (const route of routes) {
+		if (route.spec === false) continue
 		const openApiPath = route.path.replace(/:([a-zA-Z0-9_]+)/g, '{$1}')
 		if (!paths[openApiPath]) {
 			paths[openApiPath] = {}
@@ -1152,6 +1178,17 @@ function getApiSpec () {
 				BearerAuth: {
 					type: 'http',
 					scheme: 'bearer'
+				},
+				OAuth2: {
+					type: 'oauth2',
+					description: 'OAuth 2.0 PKCE flow',
+					flows: {
+						authorizationCode: {
+							authorizationUrl: '/oauth/authorize',
+							tokenUrl: '/oauth/token',
+							scopes: {}
+						}
+					}
 				}
 			}
 		}

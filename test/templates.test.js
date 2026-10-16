@@ -4,7 +4,7 @@ import db from '../db.js'
 import * as templates from '../api/templates.js'
 import * as agents from '../api/agents.js'
 import * as voice from '../voice.js'
-import { dispatchApiRequest } from '../api/router.js'
+import { dispatchApiRequest } from '../rest.js'
 
 test('Starter Templates & Self-Serve Defaults Test Suite', async (t) => {
 	await t.test('listTemplates returns the 4 core starter templates', () => {
