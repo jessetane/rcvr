@@ -1,5 +1,5 @@
 import db from '../db.js'
-import { summarizeInteraction } from '../api/interactions.js'
+import { summarizeInteraction } from '../interactions.js'
 
 async function reindex () {
 	const force = process.argv.includes('--force')

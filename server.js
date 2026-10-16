@@ -4,14 +4,16 @@ import { WebSocketServer } from 'ws'
 import RpcEngine from 'rpc-engine'
 import { runMigrations } from './db.js'
 import * as api from './api/index.js'
+import * as agents from './agents.js'
+import * as interactions from './interactions.js'
 import { handleHttpRequest, getSession } from './http.js'
 import { onChange } from './events.js'
 
 await runMigrations()
-await api.interactions.reconcilePendingSummaries().catch(e => console.error('[Reconcile Startup Error]', e))
-setInterval(() => api.interactions.reconcilePendingSummaries().catch(e => console.error('[Reconcile Interval Error]', e)), 5 * 60 * 1000)
-await api.agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Startup Error]', e))
-setInterval(() => api.agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Interval Error]', e)), 60 * 60 * 1000)
+await interactions.reconcilePendingSummaries().catch(e => console.error('[Reconcile Startup Error]', e))
+setInterval(() => interactions.reconcilePendingSummaries().catch(e => console.error('[Reconcile Interval Error]', e)), 5 * 60 * 1000)
+await agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Startup Error]', e))
+setInterval(() => agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Interval Error]', e)), 60 * 60 * 1000)
 
 const PORT = process.env.PORT || 8080
 const server = http.createServer(handleHttpRequest)
