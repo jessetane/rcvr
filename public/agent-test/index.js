@@ -64,6 +64,7 @@ class AgentTest extends HTMLElement {
 						</div>
 					</div>
 					<canvas id="waveform" class="waveform-canvas" width="600" height="80"></canvas>
+					<div id="call-error" class="small bold negative hidden" style="color:var(--negative, #db5d5d); word-break:break-word;"></div>
 					<div id="call-info" class="small muted">Connect your microphone to the live voice agent without telephony carrier charges.</div>
 				</div>
 				<div id="chat-panel" class="test-card column">
@@ -153,18 +154,16 @@ class AgentTest extends HTMLElement {
 		const statusBadge = this.querySelector('#call-status-badge')
 		const callBtn = this.querySelector('#call-btn')
 		const muteBtn = this.querySelector('#mute-btn')
+		const errorEl = this.querySelector('#call-error')
+		if (errorEl) {
+			errorEl.textContent = ''
+			errorEl.classList.add('hidden')
+		}
 		statusBadge.textContent = 'Connecting...'
 		statusBadge.style.background = '#e67e22'
 		statusBadge.style.color = '#fff'
 		callBtn.disabled = true
 		try {
-			this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true })
-			this.audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 })
-			const source = this.audioContext.createMediaStreamSource(this.mediaStream)
-			this.analyser = this.audioContext.createAnalyser()
-			this.analyser.fftSize = 256
-			source.connect(this.analyser)
-			this.drawWaveform()
 			const res = await request(`/api/agents/${agentId}/interactions`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -187,7 +186,7 @@ class AgentTest extends HTMLElement {
 			if (data.provider === 'retell' && data.access_token && !data.mock) {
 				await this.connectRetellWebCall(data.access_token)
 			} else if (data.provider === 'elevenlabs' && data.signed_url && !data.mock) {
-				this.connectElevenLabsWs(data.signed_url, data.dynamic_variables, source)
+				await this.connectElevenLabsWs(data.signed_url, data.dynamic_variables)
 			}
 			callBtn.disabled = false
 			callBtn.textContent = 'End Call'
@@ -205,25 +204,44 @@ class AgentTest extends HTMLElement {
 	}
 
 	async connectRetellWebCall (accessToken) {
-		const mod = await import('https://esm.sh/retell-client-js-sdk@3.0.2')
-		const RetellWebClient = mod.RetellWebClient || mod.default?.RetellWebClient || mod.default
+		const [retellMod, livekitMod] = await Promise.all([
+			import('https://esm.sh/retell-client-js-sdk@3.0.2'),
+			import('https://esm.sh/livekit-client@2.5.1')
+		])
+		if (livekitMod.setLogLevel) livekitMod.setLogLevel('warn')
+		const RetellWebClient = retellMod.RetellWebClient || retellMod.default?.RetellWebClient || retellMod.default
 		this.retellClient = new RetellWebClient()
 		this.retellClient.on('call_ended', () => {
 			if (this.isCalling) this.stopVoiceCall()
 		})
 		this.retellClient.on('error', (err) => {
 			console.error('[VoiceTest:Retell] Error:', err)
-			state.log.error(`Retell call error: ${err?.message || err}`)
-			if (this.isCalling) this.stopVoiceCall({ error: err })
+			const msg = err?.message || String(err)
+			state.log.error(`Retell call error: ${msg}`)
+			if (this.isCalling) this.stopVoiceCall({ error: err instanceof Error ? err : new Error(msg) })
+		})
+		this.retellClient.on('audio', (audioData) => {
+			this.drawSamples(audioData)
 		})
 		await this.retellClient.startCall({
 			accessToken,
-			sampleRate: 24000
+			sampleRate: 24000,
+			emitRawAudioSamples: true
 		})
+		try {
+			await this.retellClient.startAudioPlayback()
+		} catch (e) {}
 	}
 
-	connectElevenLabsWs (url, dynamicVariables, mediaSource) {
+	async connectElevenLabsWs (url, dynamicVariables) {
 		this.nextPlayTime = 0
+		this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+		this.audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 })
+		const mediaSource = this.audioContext.createMediaStreamSource(this.mediaStream)
+		this.analyser = this.audioContext.createAnalyser()
+		this.analyser.fftSize = 256
+		mediaSource.connect(this.analyser)
+		this.drawWaveform()
 		this.webSocket = new WebSocket(url)
 		this.webSocket.onerror = (err) => {
 			console.error('[VoiceTest] WebSocket error:', err)
@@ -351,6 +369,17 @@ class AgentTest extends HTMLElement {
 		const callBtn = this.querySelector('#call-btn')
 		const muteBtn = this.querySelector('#mute-btn')
 		const timer = this.querySelector('#call-timer')
+		const errorEl = this.querySelector('#call-error')
+		if (errorEl) {
+			if (opts?.error) {
+				const msg = opts.error.message || String(opts.error)
+				errorEl.textContent = `Call error: ${msg}`
+				errorEl.classList.remove('hidden')
+			} else {
+				errorEl.textContent = ''
+				errorEl.classList.add('hidden')
+			}
+		}
 		if (statusBadge) {
 			if (opts?.error) {
 				statusBadge.textContent = 'Failed'
@@ -402,6 +431,28 @@ class AgentTest extends HTMLElement {
 			const secs = String(seconds % 60).padStart(2, '0')
 			if (timerEl) timerEl.textContent = `${mins}:${secs}`
 		}, 1000)
+	}
+
+	drawSamples (float32Array) {
+		const canvas = this.querySelector('#waveform')
+		if (!canvas || !float32Array || !float32Array.length) return
+		const ctx = canvas.getContext('2d')
+		ctx.fillStyle = 'rgba(25, 25, 25, 0.2)'
+		ctx.fillRect(0, 0, canvas.width, canvas.height)
+		ctx.lineWidth = 2
+		ctx.strokeStyle = '#27ae60'
+		ctx.beginPath()
+		const sliceWidth = canvas.width * 1.0 / float32Array.length
+		let x = 0
+		for (let i = 0; i < float32Array.length; i++) {
+			const v = float32Array[i] + 1.0
+			const y = v * canvas.height / 2
+			if (i === 0) ctx.moveTo(x, y)
+			else ctx.lineTo(x, y)
+			x += sliceWidth
+		}
+		ctx.lineTo(canvas.width, canvas.height / 2)
+		ctx.stroke()
 	}
 
 	drawWaveform () {
