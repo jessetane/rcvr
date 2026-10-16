@@ -285,8 +285,12 @@ class RetellProvider {
 				}
 			})
 		}
-		const customTools = options.tools || {}
+		let customTools = options.tools || {}
+		if (typeof customTools === 'string') {
+			try { customTools = JSON.parse(customTools) } catch (e) { customTools = {} }
+		}
 		for (const tool of Object.values(customTools)) {
+			if (!tool || typeof tool !== 'object' || !tool.name) continue
 			tools.push({
 				type: 'mcp',
 				mcp_id: tool.serverId,
