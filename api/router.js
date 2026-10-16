@@ -2,12 +2,14 @@ import fs from 'fs'
 import db from '../db.js'
 import { notifyChange } from '../events.js'
 import { getAppName, getAppDescription } from '../util.js'
-import { fetchMcpTools, discoverOAuth } from '../mcp/client.js'
+import { fetchMcpTools, formatMcpContent, formatMcpError } from '../mcp.js'
+import { discoverOAuth } from '../oauth.js'
 import * as auth from './auth.js'
+import * as account from './account.js'
+import * as sessions from './sessions.js'
 import * as agents from './agents.js'
 import * as interactions from './interactions.js'
 import * as notes from './notes.js'
-import * as mcp from './mcp.js'
 import * as voice from './voice.js'
 import * as sms from './sms.js'
 import * as templates from './templates.js'
@@ -21,7 +23,9 @@ export {
 	checkCapability,
 	routes,
 	dispatchApiRequest,
-	getApiSpec
+	getApiSpec,
+	apiHttpTool,
+	executeTopLevelMcpTool
 }
 
 const packageJson = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
@@ -47,6 +51,58 @@ const ROLE_CAPABILITIES = {
 		'mcp:read',
 		'voice:read'
 	]
+}
+
+const apiHttpTool = {
+	name: 'api_http',
+	description: 'Make HTTP requests directly to the REST API. Automatically attaches the user\'s authorization credentials.',
+	inputSchema: {
+		type: 'object',
+		properties: {
+			url: {
+				type: 'string',
+				description: 'Relative API path (e.g. "/api/agents", "/api/agents/xyz/notes", "/api/interactions?limit=10").'
+			},
+			method: {
+				type: 'string',
+				description: 'HTTP method (GET, POST, PUT, PATCH, DELETE). Defaults to GET.'
+			},
+			body: {
+				type: ['object', 'string'],
+				description: 'JSON body object or payload for POST/PUT/PATCH requests.'
+			},
+			headers: {
+				type: 'object',
+				description: 'Optional additional HTTP headers to include with the request.'
+			}
+		},
+		required: ['url']
+	}
+}
+
+async function executeTopLevelMcpTool (name, args = {}, context = {}) {
+	if (!name || typeof name !== 'string') {
+		return { isError: true, content: [{ type: 'text', text: 'Tool name is required' }] }
+	}
+	if (name !== 'api_http') {
+		return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name}` }] }
+	}
+	try {
+		const rawUrl = args.url || ''
+		if (!rawUrl) {
+			throw new Error('url is required')
+		}
+		const method = (args.method || 'GET').toUpperCase()
+		const result = await dispatchApiRequest({
+			method,
+			url: rawUrl,
+			body: args.body || {},
+			userId: context.userId
+		})
+		return { content: formatMcpContent(result) }
+	} catch (err) {
+		return formatMcpError(err)
+	}
 }
 
 function userHasCapability (userCapabilities, requiredCapability) {
@@ -263,7 +319,7 @@ const routes = [
 		capability: 'account:read',
 		summary: 'Get current user account and sessions',
 		description: 'Retrieves profile information, linked identities, security settings, and active sessions for the authenticated user.',
-		handler: async ({ userId, session }) => auth.getAccount(userId, session?.id)
+		handler: async ({ userId, session }) => account.getAccount(userId, session?.id)
 	},
 	{
 		method: 'PATCH',
@@ -280,7 +336,7 @@ const routes = [
 				}
 			}
 		},
-		handler: async ({ userId, body }) => auth.updateSecuritySettings(userId, body)
+		handler: async ({ userId, body }) => account.updateSecuritySettings(userId, body)
 	},
 	{
 		method: 'GET',
@@ -288,7 +344,7 @@ const routes = [
 		capability: 'account:read',
 		summary: 'List linked authentication identities',
 		description: 'Lists all verified authentication identities (email, phone, oauth) linked to this account.',
-		handler: async ({ userId }) => auth.listIdentities(userId)
+		handler: async ({ userId }) => account.listIdentities(userId)
 	},
 	{
 		method: 'POST',
@@ -308,10 +364,10 @@ const routes = [
 				}
 			}
 		},
-		handler: async ({ userId, body, req }) => {
-			const ua = req?.headers?.['user-agent']
-			const ip = req?.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || req?.socket?.remoteAddress || null
-			return auth.requestIdentityLink(userId, {
+		handler: async ({ userId, body, req, headers }) => {
+			const ua = req?.headers?.['user-agent'] || headers?.['user-agent']
+			const ip = req?.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || headers?.['x-forwarded-for']?.split(',')[0]?.trim() || req?.socket?.remoteAddress || null
+			return account.requestIdentityLink(userId, {
 				provider: body.provider,
 				identifier: body.identifier,
 				channel: body.channel || 'sms',
@@ -338,10 +394,10 @@ const routes = [
 				}
 			}
 		},
-		handler: async ({ userId, body, session, req }) => {
-			const cookies = req ? parseCookies(req.headers?.cookie) : {}
+		handler: async ({ userId, body, session, req, headers }) => {
+			const cookies = parseCookies(req?.headers?.cookie || headers?.cookie || '')
 			const targetSessionId = session?.id || cookies.session_id || null
-			return auth.verifyIdentityLink(userId, body, targetSessionId)
+			return account.verifyIdentityLink(userId, body, targetSessionId)
 		}
 	},
 	{
@@ -350,7 +406,7 @@ const routes = [
 		capability: 'account:write',
 		summary: 'Unlink an identity',
 		description: 'Removes an authentication identity from the account.',
-		handler: async ({ userId, params }) => auth.unlinkIdentity(userId, params.identityId)
+		handler: async ({ userId, params }) => account.unlinkIdentity(userId, params.identityId)
 	},
 	{
 		method: 'PATCH',
@@ -367,7 +423,7 @@ const routes = [
 				}
 			}
 		},
-		handler: async ({ userId, params, body }) => auth.updateIdentity(userId, params.identityId, body)
+		handler: async ({ userId, params, body }) => account.updateIdentity(userId, params.identityId, body)
 	},
 	{
 		method: 'GET',
@@ -375,7 +431,7 @@ const routes = [
 		capability: 'sessions:read',
 		summary: 'List active sessions',
 		description: 'Returns all active login sessions and device information for the authenticated user.',
-		handler: async ({ userId, session }) => auth.listSessions(userId, session?.id)
+		handler: async ({ userId, session }) => sessions.listSessions(userId, session?.id)
 	},
 	{
 		method: 'DELETE',
@@ -383,11 +439,11 @@ const routes = [
 		capability: 'public',
 		summary: 'Log out current session',
 		description: 'Revokes and destroys the active session for the authenticated user.',
-		handler: async ({ session, req, res }) => {
-			const cookies = req ? parseCookies(req.headers?.cookie) : {}
+		handler: async ({ session, req, res, headers }) => {
+			const cookies = parseCookies(req?.headers?.cookie || headers?.cookie || '')
 			const targetSessionId = session?.id || cookies.session_id
 			if (targetSessionId) {
-				auth.logout(targetSessionId)
+				sessions.logout(targetSessionId)
 			}
 			if (res) {
 				res.setHeader('Set-Cookie', 'session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
@@ -402,7 +458,7 @@ const routes = [
 		summary: 'Revoke specific session',
 		description: 'Revokes and deletes a specific session by ID.',
 		handler: async ({ params, userId, session, res }) => {
-			auth.deleteSession(params.sessionId, userId, session?.id)
+			sessions.deleteSession(params.sessionId, userId, session?.id)
 			if (res && (session?.id === params.sessionId || params.sessionId === 'current')) {
 				res.setHeader('Set-Cookie', 'session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
 			}
@@ -416,7 +472,7 @@ const routes = [
 		summary: 'Revoke other active sessions',
 		description: 'Revokes all active sessions for the current user except the current active session.',
 		handler: async ({ userId, session }) => {
-			auth.deleteOtherSessions(userId, session?.id)
+			sessions.deleteOtherSessions(userId, session?.id)
 			return { ok: true }
 		}
 	},
@@ -558,7 +614,7 @@ const routes = [
 				}
 			}
 		},
-		handler: async ({ params, body, userId, req }) => {
+		handler: async ({ params, body, userId }) => {
 			const plan = body?.plan || 'starter'
 			const phoneNumber = body?.phone_number || body?.phoneNumber || null
 			const allowOverages = body?.allow_overages !== undefined ? Boolean(body.allow_overages) : (body?.allowOverages !== undefined ? Boolean(body.allowOverages) : undefined)
@@ -568,8 +624,7 @@ const routes = [
 				phoneNumber,
 				allowOverages,
 				userId,
-				returnPath,
-				req
+				returnPath
 			})
 		}
 	},
@@ -587,11 +642,10 @@ const routes = [
 				}
 			}
 		},
-		handler: async ({ params, body, req }) => {
+		handler: async ({ params, body }) => {
 			const returnPath = body?.return_path || body?.returnPath || null
 			return stripe.createPortalSession(params.agentId, {
-				returnPath,
-				req
+				returnPath
 			})
 		}
 	},
@@ -744,7 +798,7 @@ const routes = [
 		summary: 'List connected MCP servers',
 		description: 'Lists all third-party Model Context Protocol tool servers connected to this agent.',
 		handler: async ({ params }) => {
-			const servers = mcp.listServers(params.agentId)
+			const servers = agents.listMcpServers(params.agentId)
 			return servers.map(({ token, ...server }) => ({
 				...server,
 				has_token: !!token
@@ -801,7 +855,7 @@ const routes = [
 				throw err
 			}
 			await fetchMcpTools(mcpUrl, token)
-			const serverEntry = mcp.addServer(params.agentId, { url: mcpUrl, token, name })
+			const serverEntry = agents.addMcpServer(params.agentId, { url: mcpUrl, token, name })
 			await agents.syncVoiceTools(params.agentId)
 			return { ok: true, server: serverEntry }
 		}
@@ -813,7 +867,7 @@ const routes = [
 		summary: 'Disconnect an MCP server',
 		description: 'Removes an MCP server from the agent and updates voice provider tool bindings.',
 		handler: async ({ params }) => {
-			mcp.removeServer(params.agentId, params.serverId)
+			agents.removeMcpServer(params.agentId, params.serverId)
 			await agents.syncVoiceTools(params.agentId)
 			return { ok: true }
 		}
@@ -995,19 +1049,15 @@ async function dispatchApiRequest ({ method = 'GET', url = '', body = {}, sessio
 	const query = Object.fromEntries(parsedUrl.searchParams.entries())
 	const effectiveUserId = userId || session?.user_id || null
 	const normMethod = (method || 'GET').toUpperCase()
-
 	for (const route of compiledRoutes) {
 		if (route.method !== normMethod) continue
 		const match = route.regex.exec(pathname)
 		if (!match) continue
-
 		const params = {}
 		route.paramNames.forEach((name, idx) => {
 			params[name] = decodeURIComponent(match[idx + 1])
 		})
-
 		const agentId = params.agentId || null
-
 		checkCapability({
 			userId: effectiveUserId,
 			agentId,
@@ -1015,7 +1065,6 @@ async function dispatchApiRequest ({ method = 'GET', url = '', body = {}, sessio
 			targetUserId: params.userId,
 			session
 		})
-
 		return await route.handler({
 			params,
 			query,
@@ -1027,7 +1076,6 @@ async function dispatchApiRequest ({ method = 'GET', url = '', body = {}, sessio
 			res
 		})
 	}
-
 	const err = new Error(`Endpoint not found: ${normMethod} ${pathname}`)
 	err.status = 404
 	throw err
@@ -1078,7 +1126,6 @@ function getApiSpec () {
 		}
 		paths[openApiPath][route.method.toLowerCase()] = op
 	}
-
 	const appName = getAppName()
 	return {
 		openapi: '3.0.0',

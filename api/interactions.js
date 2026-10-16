@@ -1,11 +1,10 @@
 import db from '../db.js'
-import summarize from '../summarize.js'
+import { extract } from '../ai.js'
 import { parseDate } from '../util.js'
 import { normalizePhone, isTestPhone } from '../phone.js'
 import { getProvider } from './voice.js'
 import { notifyChange } from '../events.js'
-import { getUsage, checkUsageAlerts } from './agents.js'
-import { reportMeterEvent } from './stripe.js'
+import { recordBillableUsage } from './agents.js'
 
 export {
 	list,
@@ -102,7 +101,6 @@ function get (agentId, interactionId) {
 	}
 }
 
-
 function update (agentId, interactionId, data = {}, userId = null) {
 	const updates = []
 	const values = []
@@ -137,11 +135,13 @@ function update (agentId, interactionId, data = {}, userId = null) {
 		db.prepare(`
 			UPDATE interactions SET ${updates.join(', ')} WHERE id = ? AND agent_id = ?
 		`).run(...values)
-		if (data.claimed_by !== undefined) {
-			console.log(`[Interaction] Interaction ${interactionId} ${data.claimed_by ? `claimed by ${data.claimed_by}` : 'unclaimed'} in agent ${agentId}`)
-		}
-		if (data.resolved !== undefined) {
-			console.log(`[Interaction] Interaction ${interactionId} ${data.resolved ? 'resolved' : 'unresolved'} in agent ${agentId}${userId ? ` by user ${userId}` : ''}`)
+		if (!process.env.NODE_TEST_CONTEXT) {
+			if (data.claimed_by !== undefined) {
+				console.log(`[Interaction] Interaction ${interactionId} ${data.claimed_by ? `claimed by ${data.claimed_by}` : 'unclaimed'} in agent ${agentId}`)
+			}
+			if (data.resolved !== undefined) {
+				console.log(`[Interaction] Interaction ${interactionId} ${data.resolved ? 'resolved' : 'unresolved'} in agent ${agentId}${userId ? ` by user ${userId}` : ''}`)
+			}
 		}
 	}
 	return true
@@ -149,7 +149,9 @@ function update (agentId, interactionId, data = {}, userId = null) {
 
 function remove (agentId, interactionId, userId = null) {
 	db.prepare(`DELETE FROM interactions WHERE id = ? AND agent_id = ?`).run(interactionId, agentId)
-	console.log(`[Interaction] Interaction ${interactionId} deleted from agent ${agentId}${userId ? ` by user ${userId}` : ''}`)
+	if (!process.env.NODE_TEST_CONTEXT) {
+		console.log(`[Interaction] Interaction ${interactionId} deleted from agent ${agentId}${userId ? ` by user ${userId}` : ''}`)
+	}
 	return true
 }
 
@@ -426,7 +428,7 @@ async function summarizeInteraction (interactionId, schemaJson, transcript = nul
 	if (Object.keys(schema).length === 0) return null
 	const transcriptText = transcript || compileTranscript(getMessages(interactionId))
 	if (!transcriptText) return null
-	const extractedData = await summarize(transcriptText, schema)
+	const extractedData = await extract(transcriptText, schema)
 	const interactionRow = db.prepare('SELECT * FROM interactions WHERE id = ?').get(interactionId)
 	if (!interactionRow) return null
 	for (const [key, schemaVal] of Object.entries(schema)) {
@@ -440,7 +442,9 @@ async function summarizeInteraction (interactionId, schemaJson, transcript = nul
 			summarized_at = datetime('now')
 		WHERE id = ?
 	`).run(JSON.stringify(extractedData), interactionId)
-	console.log('summarization complete for interaction:', interactionId)
+	if (!process.env.NODE_TEST_CONTEXT) {
+		console.log('summarization complete for interaction:', interactionId)
+	}
 	notifyChange({ agentId: interactionRow?.agent_id, interactionId })
 	return extractedData
 }
@@ -592,7 +596,9 @@ async function isVoiceCallActive (interaction) {
 			return callData?.call_status === 'ongoing' || callData?.call_status === 'registered'
 		}
 	} catch (err) {
-		console.warn(`[Voice Status Check] Could not verify call status for ${interaction.conversation_id}:`, err.message)
+		if (!process.env.NODE_TEST_CONTEXT) {
+			console.warn(`[Voice Status Check] Could not verify call status for ${interaction.conversation_id}:`, err.message)
+		}
 		const parsed = parseDate(interaction.created_at)
 		const startTime = parsed && !isNaN(parsed.getTime()) ? parsed.getTime() : Date.now()
 		if ((Date.now() - startTime) / 1000 > 7200) {
@@ -634,7 +640,9 @@ async function handlePostInteraction (data) {
 			callerPhone = null
 		}
 	}
-	console.log('post-interaction webhook received:', { callId, callerPhone, durationSeconds, voiceAgentId })
+	if (!process.env.NODE_TEST_CONTEXT) {
+		console.log('post-interaction webhook received:', { callId, callerPhone, durationSeconds, voiceAgentId })
+	}
 	let interaction = callId ? db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(callId) : null
 	const agent = voiceAgentId ? db.prepare('SELECT id FROM agents WHERE voice_agent_id = ? OR id = ?').get(voiceAgentId, voiceAgentId) : null
 	if (!interaction && (callerPhone || rawPhone)) {
@@ -732,19 +740,7 @@ async function handlePostInteraction (data) {
 		}
 	}
 	if (billable === 1 && interaction.agent_id) {
-		const agentId = interaction.agent_id
-		try {
-			await checkUsageAlerts(agentId)
-			const agentRow = db.prepare('SELECT id, allow_overages, stripe_customer_id FROM agents WHERE id = ?').get(agentId)
-			if (agentRow && agentRow.allow_overages && agentRow.stripe_customer_id) {
-				const usage = await getUsage(agentId)
-				if (usage && usage.billable_interactions > usage.included_interactions) {
-					await reportMeterEvent(agentId, { interactionId: interaction.id })
-				}
-			}
-		} catch (err) {
-			console.error('[Interaction] Usage alert/metering error:', err)
-		}
+		await recordBillableUsage(interaction.agent_id, interaction.id)
 	}
 	notifyChange({ agentId: interaction.agent_id, interactionId: interaction.id })
 }
@@ -774,7 +770,9 @@ async function reconcilePendingSummaries () {
 		LIMIT 50
 	`).all()
 	if (!pending || pending.length === 0) return 0
-	console.log(`[Reconcile] Found ${pending.length} pending interaction summary/summaries to reconcile`)
+	if (!process.env.NODE_TEST_CONTEXT) {
+		console.log(`[Reconcile] Found ${pending.length} pending interaction summary/summaries to reconcile`)
+	}
 	let count = 0
 	for (const item of pending) {
 		try {
@@ -786,5 +784,3 @@ async function reconcilePendingSummaries () {
 	}
 	return count
 }
-
-

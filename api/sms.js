@@ -2,16 +2,14 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import { fileURLToPath } from 'url'
-import { GoogleGenerativeAI } from '@google/generative-ai'
 import db from '../db.js'
 import { parseDate, getAppName, resolveTemplate } from '../util.js'
-import { summarizeInteraction, getFormattedRecentHistory, getActiveVoiceInteraction, insertMessage, getMessages, compileTranscript, isLatest } from './interactions.js'
+import { describeImage, generateWithRetry, createChatModel, mapToolsToGemini } from '../ai.js'
+import { summarizeInteraction, getFormattedRecentHistory, getActiveVoiceInteraction, insertMessage, getMessages, isLatest } from './interactions.js'
 import { sendSms as twilioSendSms, bridgeCall, normalizePhone, fetchTwilioMedia, generateTestPhone, isTestPhone } from '../phone.js'
-import { getTools, executeTool } from '../mcp/index.js'
 import { notifyChange } from '../events.js'
 import { list as listNotes, formatNotesPrompt } from './notes.js'
-import { getUsage, checkUsageAlerts } from './agents.js'
-import { reportMeterEvent } from './stripe.js'
+import { getTools, executeTool, getUsage, formatAgentTeamPrompt, getEscalationTarget, recordBillableUsage } from './agents.js'
 
 export {
 	sendSms,
@@ -26,31 +24,14 @@ export {
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const MEDIA_DIR = path.join(__dirname, '..', 'data', 'media')
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
-const SMS_SESSION_TTL_SECONDS = Number(process.env.SMS_SESSION_TTL_SECONDS) || (60 * 15) // default 15m, configurable
-const SMS_DEBOUNCE_MS = Number(process.env.SMS_DEBOUNCE_MS) || 2000 // 2 seconds debounce
-const SMS_SUMMARY_DEBOUNCE_MS = Number(process.env.SMS_SUMMARY_DEBOUNCE_MS) || 5000 // 5 seconds debounce
+const SMS_SESSION_TTL_SECONDS = Number(process.env.SMS_SESSION_TTL_SECONDS) || (60 * 15)
+const SMS_DEBOUNCE_MS = Number(process.env.SMS_DEBOUNCE_MS) || 2000
+const SMS_SUMMARY_DEBOUNCE_MS = Number(process.env.SMS_SUMMARY_DEBOUNCE_MS) || 5000
 const SMS_MAX_ITERATIONS = Number(process.env.SMS_MAX_ITERATIONS) || 15
 
-// In-memory debounce queues
 const debounceQueue = new Map()
 const summaryDebounceQueue = new Map()
 const activeTurns = new Set()
-
-async function generateWithRetry (model, payload, retries = 3, delays = [1000, 2000, 4000]) {
-	try {
-		return await model.generateContent(payload)
-	} catch (err) {
-		const isRateLimit = err.status === 429 || err.message?.includes('429') || err.message?.includes('Resource has been exhausted')
-		if (isRateLimit && retries > 0) {
-			const delay = delays[delays.length - retries] || 4000
-			console.warn(`[SMS] Gemini rate limited. Retrying in ${delay}ms... (${retries} left)`)
-			await new Promise(r => setTimeout(r, delay))
-			return generateWithRetry(model, payload, retries - 1, delays)
-		}
-		throw err
-	}
-}
 
 function getExtensionFromMime (mimeType = '') {
 	const clean = mimeType.split(';')[0].trim().toLowerCase()
@@ -70,32 +51,6 @@ function getExtensionFromMime (mimeType = '') {
 			return '.svg'
 		default:
 			return '.jpg'
-	}
-}
-
-async function describeImage (buffer, mimeType = 'image/jpeg', retries = 2) {
-	const model = genAI.getGenerativeModel({
-		model: process.env.GEMINI_MODEL_SMS || 'gemini-3.8-flash'
-	})
-	const prompt = `Describe what is depicted in this image concisely in 1-2 factual sentences. Include any legible text, labels, numbers, error codes, damage, or key objects shown. Only describe what is visibly present; do not state what is absent.`
-	const cleanMime = mimeType.split(';')[0].trim() || 'image/jpeg'
-	const imagePart = {
-		inlineData: {
-			data: buffer.toString('base64'),
-			mimeType: cleanMime
-		}
-	}
-	try {
-		const result = await model.generateContent([prompt, imagePart])
-		return result.response.text().trim()
-	} catch (err) {
-		if (err.status === 429 && retries > 0) {
-			console.warn(`[SMS:Vision] Gemini rate limited. Retrying in 2000ms... (${retries} left)`)
-			await new Promise(r => setTimeout(r, 2000))
-			return describeImage(buffer, mimeType, retries - 1)
-		}
-		console.error('[SMS:Vision] Failed to describe image with Gemini:', err.message)
-		return 'Image attachment received.'
 	}
 }
 
@@ -179,7 +134,9 @@ async function sendCourteousUnavailableSms (agent, callerPhone) {
 		LIMIT 1
 	`).get(agent.id, callerPhone)
 	if (recentReply) {
-		console.log(`[SMS] Courtesy notice already sent to ${callerPhone} in last 24 hours. Suppressing repeat notice.`)
+		if (!process.env.NODE_TEST_CONTEXT) {
+			console.log(`[SMS] Courtesy notice already sent to ${callerPhone} in last 24 hours. Suppressing repeat notice.`)
+		}
 		return false
 	}
 	const message = 'This service is temporarily unavailable. Please try your call or message again later.'
@@ -238,7 +195,9 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 		}
 	}
 	if (!agent) {
-		console.warn(`[SMS] No agent found for ${rawAgentId || agentPhone}`)
+		if (!process.env.NODE_TEST_CONTEXT) {
+			console.warn(`[SMS] No agent found for ${rawAgentId || agentPhone}`)
+		}
 		return { ok: false, error: 'agent_not_found' }
 	}
 	let callerPhone = null
@@ -262,13 +221,17 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 	const billable = isTestSession ? 0 : 1
 	if (!isTestSession) {
 		if (agent.status !== 'active') {
-			console.log(`[SMS] Agent ${agent.id} is ${agent.status}. Pausing inbound SMS operations.`)
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.log(`[SMS] Agent ${agent.id} is ${agent.status}. Pausing inbound SMS operations.`)
+			}
 			await sendCourteousUnavailableSms(agent, callerPhone)
 			return { ok: false, error: 'agent_inactive', status: agent.status }
 		}
 		const usage = await getUsage(agent)
 		if (usage?.is_capped) {
-			console.log(`[SMS] Agent ${agent.id} has reached interaction limit (${usage.billable_interactions}/${usage.included_interactions}). Suppressing SMS.`)
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.log(`[SMS] Agent ${agent.id} has reached interaction limit (${usage.billable_interactions}/${usage.included_interactions}). Suppressing SMS.`)
+			}
 			await sendCourteousUnavailableSms(agent, callerPhone)
 			return { ok: false, error: 'cap_reached', limit: usage.included_interactions }
 		}
@@ -299,14 +262,11 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 				VALUES (?, ?, ?, 'sms', ?, datetime('now'), datetime('now'))
 				RETURNING *
 			`).get(conversationId, agent.id, callerPhone, billable)
-			console.log(`[SMS] Created new interaction ${interaction.id} for caller ${callerPhone}`)
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.log(`[SMS] Created new interaction ${interaction.id} for caller ${callerPhone}`)
+			}
 			if (billable === 1) {
-				checkUsageAlerts(agent.id).catch(err => console.error('[SMS] Usage alert error:', err))
-				getUsage(agent).then(u => {
-					if (u && u.billable_interactions > u.included_interactions && agent.allow_overages && agent.stripe_customer_id) {
-						reportMeterEvent(agent.id, { interactionId: interaction.id }).catch(err => console.error('[SMS] Meter report error:', err))
-					}
-				}).catch(e => {})
+				recordBillableUsage(agent.id, interaction.id).catch(err => console.error('[SMS] Usage record error:', err))
 			}
 		}
 		targetInteraction = interaction
@@ -358,7 +318,9 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 	}
 	if (inCall) {
 		db.prepare(`UPDATE interactions SET updated_at = datetime('now') WHERE id = ?`).run(targetInteraction.id)
-		console.log(`[SMS] Inbound SMS/MMS from ${callerPhone} routed to active voice call ${targetInteraction.id}. Auto-reply suppressed.`)
+		if (!process.env.NODE_TEST_CONTEXT) {
+			console.log(`[SMS] Inbound SMS/MMS from ${callerPhone} routed to active voice call ${targetInteraction.id}. Auto-reply suppressed.`)
+		}
 		notifyChange({ agentId: agent.id, interactionId: targetInteraction.id })
 		return {
 			ok: true,
@@ -379,7 +341,9 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 		SET resolved_at = NULL, updated_at = datetime('now')
 		WHERE id = ?
 	`).run(targetInteraction.id)
-	console.log(`[SMS] Appended message(s) to interaction ${targetInteraction.id} for caller ${callerPhone}`)
+	if (!process.env.NODE_TEST_CONTEXT) {
+		console.log(`[SMS] Appended message(s) to interaction ${targetInteraction.id} for caller ${callerPhone}`)
+	}
 	notifyChange({ agentId: agent.id, interactionId: targetInteraction.id })
 	if (waitForReply) {
 		const turnResult = await processSmsTurn(agent.id, callerPhone, targetInteraction.id)
@@ -501,16 +465,9 @@ function buildSmsSystemPrompt (agent, callerPhone = null, interactionId = null) 
 		FROM agent_team at
 		WHERE at.agent_id = ?
 	`).all(agent.id)
-	if (members.length > 0) {
-		const staffList = members.map(m => {
-			const name = m.display_name || m.phone || 'Unnamed Staff'
-			const status = m.on_call ? '[ON-CALL]' : '[OFF-DUTY]'
-			let line = `- ${name} (${m.phone}) ${status}`
-			if (m.email) line += ` - Email: ${m.email}`
-			if (m.description) line += ` - Specialties: ${m.description}`
-			return line
-		}).join('\n')
-		sections.push(`## Agent Team\n${staffList}`)
+	const teamSection = formatAgentTeamPrompt(members)
+	if (teamSection) {
+		sections.push(teamSection)
 	}
 	if (!(agent.system_prompt || '').includes('{{team_notes}}') && formattedNotes) {
 		sections.push(formattedNotes)
@@ -524,40 +481,9 @@ When calculating relative dates (such as "today", "tomorrow", "next Wednesday", 
 	return sections.join('\n\n')
 }
 
-function mapSchemaTypeToGemini (type) {
-	if (!type) return 'STRING'
-	const upper = String(type).toUpperCase()
-	if (upper === 'STRING' || upper === 'NUMBER' || upper === 'INTEGER' || upper === 'BOOLEAN' || upper === 'ARRAY' || upper === 'OBJECT') {
-		return upper
-	}
-	return 'STRING'
-}
-
-function mapPropToGemini (propDef = {}) {
-	const mappedType = mapSchemaTypeToGemini(propDef.type)
-	const prop = {
-		type: mappedType,
-		description: propDef.description || ''
-	}
-	if (Array.isArray(propDef.enum) && propDef.enum.length > 0) {
-		prop.enum = propDef.enum
-	}
-	if (mappedType === 'OBJECT' && propDef.properties) {
-		prop.properties = {}
-		for (const [key, val] of Object.entries(propDef.properties)) {
-			prop.properties[key] = mapPropToGemini(val)
-		}
-		if (Array.isArray(propDef.required) && propDef.required.length > 0) {
-			prop.required = propDef.required
-		}
-	} else if (mappedType === 'ARRAY') {
-		prop.items = propDef.items ? mapPropToGemini(propDef.items) : { type: 'STRING' }
-	}
-	return prop
-}
-
 async function buildTools (agent) {
-	const functionDeclarations = [
+	const customTools = await getTools(agent.id)
+	return mapToolsToGemini(customTools, [
 		{
 			name: 'escalate_voice',
 			description: 'Initiates a live phone call transfer bridging the caller with the on-call staff member or emergency contact when immediate human assistance is needed.',
@@ -569,29 +495,7 @@ async function buildTools (agent) {
 				required: ['reason']
 			}
 		}
-	]
-	const customTools = await getTools(agent.id)
-	for (const [name, def] of Object.entries(customTools)) {
-		if (name === 'send_sms' || name === 'list_sms') continue
-		const props = {}
-		const schema = def.parameters || def.inputSchema || {}
-		for (const [propName, propDef] of Object.entries(schema.properties || {})) {
-			props[propName] = mapPropToGemini(propDef)
-		}
-		const decl = {
-			name,
-			description: def.description || ''
-		}
-		if (Object.keys(props).length > 0) {
-			decl.parameters = {
-				type: 'OBJECT',
-				properties: props,
-				required: schema.required || []
-			}
-		}
-		functionDeclarations.push(decl)
-	}
-	return [{ functionDeclarations }]
+	])
 }
 
 function messagesToGeminiContents (messages = []) {
@@ -646,21 +550,24 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 		}
 		let currentResponse
 		let finalReplyText = ''
-		try {
-			const model = genAI.getGenerativeModel({
-				model: process.env.GEMINI_MODEL_SMS || 'gemini-3.8-flash',
-				systemInstruction,
-				tools
-			})
-			const result = await generateWithRetry(model, { contents })
-			currentResponse = result.response
-		} catch (err) {
-			const isKeyIssue = err.message?.includes('API_KEY_INVALID') || err.message?.includes('API key not valid') || !process.env.GEMINI_API_KEY
-			if (isKeyIssue) {
-				console.warn('[SMS] GEMINI_API_KEY invalid or missing. Using mock agent reply for test.')
-				finalReplyText = `Thanks for reaching out to ${agent.name}. How can we assist you today?`
-			} else {
-				throw err
+		let model = null
+		if (!process.env.GEMINI_API_KEY) {
+			finalReplyText = `Thanks for reaching out to ${agent.name}. How can we assist you today?`
+		} else {
+			try {
+				model = createChatModel({ systemInstruction, tools })
+				const result = await generateWithRetry(model, { contents })
+				currentResponse = result.response
+			} catch (err) {
+				const isKeyIssue = err.message?.includes('API_KEY_INVALID') || err.message?.includes('API key not valid') || !process.env.GEMINI_API_KEY
+				if (isKeyIssue) {
+					if (!process.env.NODE_TEST_CONTEXT) {
+						console.warn('[SMS] GEMINI_API_KEY invalid or missing. Using mock agent reply for test.')
+					}
+					finalReplyText = `Thanks for reaching out to ${agent.name}. How can we assist you today?`
+				} else {
+					throw err
+				}
 			}
 		}
 		let iterations = 0
@@ -680,23 +587,22 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 			iterations++
 			const escalateCall = functionCalls.find(call => call.name === 'escalate_voice')
 			if (escalateCall) {
-				console.log(`[SMS] Gemini requested voice escalation`, escalateCall.args)
+				if (!process.env.NODE_TEST_CONTEXT) {
+					console.log(`[SMS] Gemini requested voice escalation`, escalateCall.args)
+				}
 				const parsed = parseDate(interaction.created_at)
 				const startTime = parsed && !isNaN(parsed.getTime()) ? parsed.getTime() : Date.now()
 				const toolOffset = Math.max(0, Math.round((Date.now() - startTime) / 1000))
-				const onCallMember = db.prepare(`
-					SELECT COALESCE(at.phone, '') as phone, COALESCE(NULLIF(at.display_name, ''), at.phone) as display_name
-					FROM agent_team at
-					WHERE at.agent_id = ? AND at.on_call = 1
-					LIMIT 1
-				`).get(agent.id)
-				const destPhone = onCallMember?.phone || agent.emergency_phone
+				const target = getEscalationTarget(agent.id, agent.emergency_phone)
+				const destPhone = target?.phone
 				const senderPhone = agent.phone || (isTestPhone(callerPhone) ? generateTestPhone(agent.id) : null)
 				let toolResult = null
 				if (destPhone && senderPhone) {
-					const staffName = onCallMember ? onCallMember.display_name : (agent.emergency_phone ? 'Emergency Line' : 'On-Call Staff')
+					const staffName = target?.name || 'On-Call Staff'
 					try {
-						console.log(`[SMS] Bridging voice call from ${senderPhone} connecting ${callerPhone} to ${destPhone}`)
+						if (!process.env.NODE_TEST_CONTEXT) {
+							console.log(`[SMS] Bridging voice call from ${senderPhone} connecting ${callerPhone} to ${destPhone}`)
+						}
 						await bridgeCall(senderPhone, callerPhone, destPhone)
 						toolResult = { status: 'bridged', destination: destPhone, staff: staffName }
 						finalReplyText = `I'm initiating a phone call right now to connect you directly with our on-call team. Please answer our incoming call.`
@@ -723,7 +629,9 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 				break
 			}
 			const functionResponseParts = await Promise.all(functionCalls.map(async function (call) {
-				console.log(`[SMS] Gemini requested function call: ${call.name}`, call.args)
+				if (!process.env.NODE_TEST_CONTEXT) {
+					console.log(`[SMS] Gemini requested function call: ${call.name}`, call.args)
+				}
 				const parsed = parseDate(interaction.created_at)
 				const startTime = parsed && !isNaN(parsed.getTime()) ? parsed.getTime() : Date.now()
 				const toolOffset = Math.max(0, Math.round((Date.now() - startTime) / 1000))
@@ -779,10 +687,14 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 		if (!currentInteraction) return { ok: false, error: 'interaction_deleted' }
 		const compliantReply = formatComplianceMessage(agent, callerPhone, finalReplyText)
 		if (agent.phone && interaction.billable !== 0 && !isTestPhone(callerPhone)) {
-			console.log(`[SMS] Sending outbound SMS to ${callerPhone}: "${compliantReply}"`)
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.log(`[SMS] Sending outbound SMS to ${callerPhone}: "${compliantReply}"`)
+			}
 			await twilioSendSms(callerPhone, agent.phone, compliantReply)
 		} else {
-			console.log(`[SMS:Test] Simulated agent reply to ${callerPhone}: "${compliantReply}"`)
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.log(`[SMS:Test] Simulated agent reply to ${callerPhone}: "${compliantReply}"`)
+			}
 		}
 		const parsedReply = parseDate(interaction.created_at)
 		const replyStartTime = parsedReply && !isNaN(parsedReply.getTime()) ? parsedReply.getTime() : Date.now()

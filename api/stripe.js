@@ -1,7 +1,8 @@
 import crypto from 'crypto'
 import db from '../db.js'
 import { normalizePhone } from '../phone.js'
-import { request, sendMail, escapeHtml, getAppName, getBaseUrl, safeReturnTo } from '../util.js'
+import { sendMail } from '../email.js'
+import { request, escapeHtml, getAppName, safeReturnTo } from '../util.js'
 import { notifyChange } from '../events.js'
 import { activateAgent, cancelAgentPhone } from './agents.js'
 
@@ -84,6 +85,10 @@ export {
 
 function getSecretKey () {
 	return process.env.STRIPE_SECRET_KEY || ''
+}
+
+function resolveAppBaseUrl (baseUrl = null) {
+	return (baseUrl || process.env.APP_URL || 'http://localhost:8080').replace(/\/+$/, '')
 }
 
 function isMockMode () {
@@ -214,7 +219,7 @@ async function getPlanConfig (planId = 'starter') {
 	return catalog.find(p => p.id === normalized) || null
 }
 
-async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber = null, allowOverages = undefined, userId = null, returnPath = null, req = null } = {}) {
+async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber = null, allowOverages = undefined, userId = null, returnPath = null, baseUrl = null } = {}) {
 	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
 	if (!agent) {
 		const err = new Error('agent not found')
@@ -248,11 +253,11 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 	if (allowOverages !== undefined) {
 		db.prepare(`UPDATE agents SET allow_overages = ?, updated_at = datetime('now') WHERE id = ?`).run(allowOverages ? 1 : 0, agent.id)
 	}
-	const baseUrl = getBaseUrl(req)
+	const effectiveBase = resolveAppBaseUrl(baseUrl)
 	const cleanReturn = safeReturnTo(returnPath) || `/agents/${agent.id}/settings`
 	const sep = cleanReturn.includes('?') ? '&' : '?'
-	const successUrl = `${baseUrl}${cleanReturn}${sep}checkout=success&session_id={CHECKOUT_SESSION_ID}`
-	const cancelUrl = `${baseUrl}${cleanReturn}${sep}checkout=cancel`
+	const successUrl = `${effectiveBase}${cleanReturn}${sep}checkout=success&session_id={CHECKOUT_SESSION_ID}`
+	const cancelUrl = `${effectiveBase}${cleanReturn}${sep}checkout=cancel`
 	let customerEmail = null
 	if (userId) {
 		customerEmail = db.prepare(`SELECT identifier FROM user_identities WHERE user_id = ? AND provider = 'email' LIMIT 1`).get(userId)?.identifier || null
@@ -272,7 +277,7 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 		const mockSessionId = `cs_test_${crypto.randomBytes(12).toString('hex')}`
 		return {
 			id: mockSessionId,
-			url: `${baseUrl}${cleanReturn}${sep}checkout=success&session_id=${mockSessionId}`,
+			url: `${effectiveBase}${cleanReturn}${sep}checkout=success&session_id=${mockSessionId}`,
 			metadata,
 			plan: planConfig.id,
 			phone_number: targetPhone
@@ -321,7 +326,7 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 	}
 }
 
-async function createPortalSession (agentId, { returnPath = null, req = null } = {}) {
+async function createPortalSession (agentId, { returnPath = null, baseUrl = null } = {}) {
 	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
 	if (!agent) {
 		const err = new Error('agent not found')
@@ -333,9 +338,9 @@ async function createPortalSession (agentId, { returnPath = null, req = null } =
 		err.status = 400
 		throw err
 	}
-	const baseUrl = getBaseUrl(req)
+	const effectiveBase = resolveAppBaseUrl(baseUrl)
 	const cleanReturn = safeReturnTo(returnPath) || `/agents/${agent.id}/settings`
-	const returnUrl = `${baseUrl}${cleanReturn}`
+	const returnUrl = `${effectiveBase}${cleanReturn}`
 	if (isMockMode()) {
 		return {
 			id: `bps_test_${crypto.randomBytes(8).toString('hex')}`,
@@ -548,7 +553,9 @@ async function handleStripeWebhook (event) {
 	}
 	const type = event.type
 	const obj = event.data?.object || {}
-	console.log(`[Stripe Webhook] Processing event ${type} (${event.id || 'no-id'})`)
+	if (!process.env.NODE_TEST_CONTEXT) {
+		console.log(`[Stripe Webhook] Processing event ${type} (${event.id || 'no-id'})`)
+	}
 	if (type === 'checkout.session.completed') {
 		const agent = resolveAgentFromStripeObject(obj)
 		if (!agent) {
@@ -632,7 +639,7 @@ async function handleStripeWebhook (event) {
 			WHERE id = ?
 		`).run(agent.id)
 		const appName = getAppName()
-		const baseUrl = getBaseUrl()
+		const baseUrl = resolveAppBaseUrl()
 		const billingUrl = `${baseUrl}/agents/${agent.id}/settings`
 		const safeAgentName = escapeHtml(agent.name)
 		const safeBillingUrl = escapeHtml(billingUrl)
