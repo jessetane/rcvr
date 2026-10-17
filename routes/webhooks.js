@@ -12,8 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const MEDIA_DIR = path.join(__dirname, '..', 'data', 'media')
 
 export function registerWebhookRoutes () {
-	// POST /webhook/voice/incoming — Twilio inbound voice call gate & router
-	addRoute('POST', '/webhook/voice/incoming', async ({ req, res, body }) => {
+	addRoute('POST', '/webhook/voice/incoming', async ({ res, body }) => {
 		let payload = body
 		if (typeof body === 'string') {
 			try {
@@ -24,32 +23,35 @@ export function registerWebhookRoutes () {
 			}
 		}
 		const twiml = await voice.handleIncomingVoiceCall(payload)
-		res.writeHead(200, { 'Content-Type': 'text/xml' })
-		res.end(twiml)
+		if (res) {
+			res.writeHead(200, { 'Content-Type': 'text/xml' })
+			res.end(twiml)
+		}
+		return twiml
 	}, { spec: false })
-
-	// POST /webhook/voice/:provider — generic voice webhook
-	addRoute('POST', '/webhook/voice/:provider', async ({ req, res, params, body }) => {
+	addRoute('POST', '/webhook/voice/:provider', async ({ req, res, params, body, headers }) => {
 		const providerName = params?.provider || 'elevenlabs'
 		const provider = voice.getProvider(providerName)
-		const rawBody = req.rawBody || Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
-		const signature = req.headers['elevenlabs-signature'] ||
-			req.headers['x-elevenlabs-signature'] ||
-			req.headers['x-retell-signature'] || ''
+		const rawBody = req?.rawBody || Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
+		const reqHeaders = req?.headers || headers || {}
+		const signature = reqHeaders['elevenlabs-signature'] ||
+			reqHeaders['x-elevenlabs-signature'] ||
+			reqHeaders['x-retell-signature'] || ''
 		if (!provider.verifySignature(rawBody, signature)) {
 			const err = new Error('invalid signature')
 			err.status = 401
 			throw err
 		}
 		const payload = typeof body === 'object' && body !== null ? body : JSON.parse(rawBody.toString() || '{}')
-		res.writeHead(200, { 'Content-Type': 'application/json' })
-		res.end(JSON.stringify({ ok: true }))
+		if (res) {
+			res.writeHead(200, { 'Content-Type': 'application/json' })
+			res.end(JSON.stringify({ ok: true }))
+		}
 		const normalized = provider.normalizePayload(payload)
 		interactions.handlePostInteraction(normalized).catch(err => console.error('post-interaction error:', err))
+		return { ok: true }
 	}, { spec: false })
-
-	// POST /webhook/sms — inbound Twilio SMS webhook
-	addRoute('POST', '/webhook/sms', async ({ req, res, body }) => {
+	addRoute('POST', '/webhook/sms', async ({ res, body }) => {
 		let payload = body
 		if (typeof body === 'string') {
 			try {
@@ -60,14 +62,17 @@ export function registerWebhookRoutes () {
 			}
 		}
 		sms.handleInboundSms(payload).catch(err => console.error('[SMS] Handler error:', err))
-		res.writeHead(200, { 'Content-Type': 'text/xml' })
-		res.end('<Response></Response>')
+		const twiml = '<Response></Response>'
+		if (res) {
+			res.writeHead(200, { 'Content-Type': 'text/xml' })
+			res.end(twiml)
+		}
+		return twiml
 	}, { spec: false })
-
-	// POST /webhook/billing — Billing & subscription lifecycle webhook
-	addRoute('POST', '/webhook/billing', async ({ req, body }) => {
-		const rawBody = req.rawBody || Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
-		const signature = req.headers['stripe-signature'] || ''
+	addRoute('POST', '/webhook/billing', async ({ req, body, headers }) => {
+		const rawBody = req?.rawBody || Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
+		const reqHeaders = req?.headers || headers || {}
+		const signature = reqHeaders['stripe-signature'] || ''
 		if (!billing.verifyBillingSignature(rawBody, signature)) {
 			const err = new Error('invalid signature')
 			err.status = 401
@@ -85,9 +90,7 @@ export function registerWebhookRoutes () {
 		}
 		return billing.handleBillingWebhook(event)
 	}, { spec: false })
-
-	// GET /api/media/:filename — authenticated media endpoint
-	addRoute('GET', '/api/media/:filename', async ({ req, res, params, session, userId }) => {
+	addRoute('GET', '/api/media/:filename', async ({ res, params, session, userId }) => {
 		if (!userId && !session?.user_id) {
 			const err = new Error('unauthorized')
 			err.status = 401
@@ -112,6 +115,9 @@ export function registerWebhookRoutes () {
 			'.heic': 'image/heic'
 		}
 		const contentType = mimeTypes[ext] || 'application/octet-stream'
+		if (!res) {
+			return fs.readFileSync(filePath)
+		}
 		res.writeHead(200, {
 			'Content-Type': contentType,
 			'Content-Length': stat.size,
@@ -126,15 +132,11 @@ export function registerWebhookRoutes () {
 		})
 		stream.pipe(res)
 	}, { capability: 'user', spec: false })
-
-	// POST /api/agents/:id/mcp — Built-in JSON-RPC MCP server endpoint
 	addRoute('POST', '/api/agents/:id/mcp', async ({ req, res, params }) => {
 		return handleMcp(req, res, params.id)
 	}, { spec: false })
-
-	// POST /api/agents/:id/initiation — Pre-call / conversation initiation webhook
-	addRoute('POST', '/api/agents/:id/initiation', async ({ req, res, params, body }) => {
-		const rawBody = req.rawBody || Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
+	addRoute('POST', '/api/agents/:id/initiation', async ({ req, params, body, headers }) => {
+		const rawBody = req?.rawBody || Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
 		let payload = typeof body === 'object' && body !== null ? body : {}
 		if (typeof body === 'string') {
 			try {
@@ -142,7 +144,7 @@ export function registerWebhookRoutes () {
 			} catch (e) {}
 		}
 		const result = await voice.handleAgentInitiation(params.id, {
-			headers: req.headers,
+			headers: req?.headers || headers || {},
 			rawBody,
 			payload
 		})

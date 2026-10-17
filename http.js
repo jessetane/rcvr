@@ -191,11 +191,16 @@ async function handleMcp (req, res, agentId = null) {
 		sessions.touchToken(token)
 		context = { token, userId: sessionToken.user_id }
 	}
-	const chunks = []
-	for await (const chunk of req) {
-		chunks.push(chunk)
+	let body = ''
+	if (req.rawBody !== undefined) {
+		body = req.rawBody.toString('utf8')
+	} else {
+		const chunks = []
+		for await (const chunk of req) {
+			chunks.push(chunk)
+		}
+		body = Buffer.concat(chunks).toString('utf8')
 	}
-	const body = Buffer.concat(chunks).toString()
 	const rpcRes = await dispatchMcp(body, context)
 	res.writeHead(rpcRes.status, { 'Content-Type': 'application/json; charset=utf-8' })
 	res.end(rpcRes.body)
@@ -206,20 +211,15 @@ async function handleHttpRequest (req, res) {
 	const ip = getClientIp(req)
 	const url = new URL(req.url, 'http://localhost')
 	const pathname = url.pathname
-
 	res.on('finish', () => {
 		if (!process.env.NODE_TEST_CONTEXT) {
 			const duration = Date.now() - start
 			console.log(`[HTTP] ${req.method} ${req.url} ${res.statusCode} (${duration}ms) - ${ip}`)
 		}
 	})
-
-	// Security Headers
 	res.setHeader('X-Content-Type-Options', 'nosniff')
 	res.setHeader('X-Frame-Options', 'SAMEORIGIN')
 	res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
-
-	// OPTIONS / and OPTIONS /mcp — CORS preflight for MCP endpoints
 	if (req.method === 'OPTIONS' && (pathname === '/' || pathname === '/mcp')) {
 		res.writeHead(204, {
 			'Access-Control-Allow-Origin': '*',
@@ -229,16 +229,22 @@ async function handleHttpRequest (req, res) {
 		})
 		return res.end()
 	}
-
-	// Top-Level MCP JSON-RPC Server & Protected Resource Endpoint (/mcp and POST /)
 	if ((pathname === '/mcp' && (req.method === 'POST' || req.method === 'GET' || req.method === 'HEAD')) ||
 		(pathname === '/' && req.method === 'POST')) {
 		return handleMcp(req, res)
 	}
-
-	// Try Registered Routes (API, OAuth, Webhooks, Media, Initiation)
-	const matched = matchRoute(req.method, pathname)
-	if (matched) {
+	const isBrowserOAuthNav = (req.method === 'GET' || req.method === 'HEAD') &&
+		pathname === '/oauth/authorize' &&
+		req.headers.accept?.includes('text/html') &&
+		!req.headers.accept?.includes('application/json')
+	const matched = isBrowserOAuthNav ? null : matchRoute(req.method, pathname)
+	const isApiNamespace = !isBrowserOAuthNav && (
+		pathname.startsWith('/api/') ||
+		pathname.startsWith('/webhook/') ||
+		pathname.startsWith('/.well-known/') ||
+		pathname.startsWith('/oauth/')
+	)
+	if (matched || isApiNamespace) {
 		const session = await getSession(req)
 		let body = {}
 		if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
@@ -270,13 +276,10 @@ async function handleHttpRequest (req, res) {
 				userId: session?.user_id || null,
 				headers: req.headers,
 				req,
-				res
+				res,
+				matched
 			})
 			if (res.writableEnded) return
-			if (result && typeof result === 'object' && result.redirect) {
-				res.writeHead(302, { Location: result.redirect })
-				return res.end()
-			}
 			if (pathname.startsWith('/.well-known/')) {
 				res.writeHead(200, {
 					'Content-Type': 'application/json; charset=utf-8',

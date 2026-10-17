@@ -50,7 +50,9 @@ class OAuthAuthorize extends HTMLElement {
 	prepare = async () => {
 		try {
 			const search = window.location.search || ''
-			const res = await fetch(`/oauth/authorize${search}`)
+			const res = await fetch(`/oauth/authorize${search}`, {
+				headers: { Accept: 'application/json' }
+			})
 			const data = await res.json()
 			if (!res.ok) {
 				this.showError(data.error_description || data.error || 'Failed to prepare authorization')

@@ -2,11 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import db from '../db.js'
 import * as agents from '../api/agents.js'
-import { activateAgent, provisionAgentPhone } from '../agents.js'
+import { activateAgent, provisionAgentPhone, getAgentMcpToken } from '../agents.js'
 import * as sessions from '../api/sessions.js'
 import { dispatchApiRequest, getApiSpec } from '../router.js'
-import { handleMcp } from '../http.js'
+import { handleMcp, handleHttpRequest } from '../http.js'
 import { Readable } from 'stream'
+import { EventEmitter } from 'events'
 
 test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 	const testUserId = 'test_user_selfserve_' + Math.random().toString(36).slice(2, 8)
@@ -212,8 +213,78 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 		const parsed = JSON.parse(mcpBody)
 		assert.equal(parsed.id, 42)
 		const specContent = JSON.parse(parsed.result.contents[0].text)
-		assert.ok(specContent.paths['/api/agents/{agentId}/checkout'])
+		assert.ok(specContent.paths['/api/agents/{agentId}/checkout'].post.requestBody)
+		assert.ok(specContent.paths['/api/phone-numbers'].get.parameters.some(p => p.name === 'area_code'))
 		assert.ok(specContent.paths['/api/agents/{agentId}/billing-portal'])
 		assert.ok(specContent.paths['/api/agents/{agentId}'].delete)
+	})
+	await t.test('handleHttpRequest routes agent MCP, browser OAuth HTML vs JSON, and 404 JSON on unknown API paths', async () => {
+		function makeReqRes ({ method = 'GET', url = '/', headers = {}, body = null }) {
+			const req = new EventEmitter()
+			req.method = method
+			req.url = url
+			req.headers = { host: 'localhost', ...headers }
+			const res = new EventEmitter()
+			res.headers = {}
+			res.setHeader = (k, v) => { res.headers[k] = v }
+			res.writeHead = (code, h) => { res.statusCode = code; Object.assign(res.headers, h) }
+			const done = new Promise(resolve => {
+				res.end = (data) => {
+					res.body = data
+					res.writableEnded = true
+					resolve({ statusCode: res.statusCode || 200, headers: res.headers, body: data })
+				}
+			})
+			setImmediate(() => {
+				if (body !== null) {
+					req.emit('data', Buffer.from(body))
+				}
+				req.emit('end')
+			})
+			return { req, res, done }
+		}
+		const agent = await agents.create({ name: 'HTTP Route Agent' }, testUserId)
+		const mcpCall = makeReqRes({
+			method: 'POST',
+			url: `/api/agents/${agent.id}/mcp`,
+			headers: {
+				'content-type': 'application/json',
+				authorization: `Bearer ${getAgentMcpToken(agent.id)}`
+			},
+			body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/list' })
+		})
+		handleHttpRequest(mcpCall.req, mcpCall.res)
+		const mcpOut = await mcpCall.done
+		assert.equal(mcpOut.statusCode, 200)
+		assert.ok(Array.isArray(JSON.parse(mcpOut.body).result.tools))
+		const htmlCall = makeReqRes({
+			method: 'GET',
+			url: '/oauth/authorize?client_id=mcp_client&response_type=code',
+			headers: {
+				accept: 'text/html,application/xhtml+xml',
+				cookie: `session_id=${testSessionId}`
+			}
+		})
+		handleHttpRequest(htmlCall.req, htmlCall.res)
+		const htmlOut = await htmlCall.done
+		assert.equal(htmlOut.statusCode, 200)
+		assert.match(htmlOut.headers['Content-Type'], /text\/html/)
+		const jsonCall = makeReqRes({
+			method: 'GET',
+			url: '/oauth/authorize?client_id=mcp_client&response_type=code',
+			headers: {
+				accept: 'application/json',
+				cookie: `session_id=${testSessionId}`
+			}
+		})
+		handleHttpRequest(jsonCall.req, jsonCall.res)
+		const jsonOut = await jsonCall.done
+		assert.equal(jsonOut.statusCode, 200)
+		assert.ok(JSON.parse(jsonOut.body).consentToken)
+		const notFoundCall = makeReqRes({ method: 'GET', url: '/api/nonexistent' })
+		handleHttpRequest(notFoundCall.req, notFoundCall.res)
+		const notFoundOut = await notFoundCall.done
+		assert.equal(notFoundOut.statusCode, 404)
+		assert.match(JSON.parse(notFoundOut.body).error_description, /Endpoint not found/)
 	})
 })

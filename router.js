@@ -83,7 +83,6 @@ export function addRoute (method, path, handler, options = {}) {
 		paramNames.push(name)
 		return '([^\\/]+)'
 	}).replace(/\/$/, '') + '\\/?$'
-
 	const regex = new RegExp(regexStr)
 	routes.push({
 		method: method.toUpperCase(),
@@ -102,7 +101,6 @@ export function addRoute (method, path, handler, options = {}) {
 export function matchRoute (method, pathname) {
 	const normMethod = (method || 'GET').toUpperCase()
 	const cleanPath = pathname.replace(/\/$/, '') || '/'
-
 	for (const route of routes) {
 		if (route.method !== normMethod && route.method !== '*') continue
 		const match = cleanPath.match(route.regex)
@@ -117,16 +115,15 @@ export function matchRoute (method, pathname) {
 	return null
 }
 
-export async function dispatchApiRequest ({ method = 'GET', url = '', body = {}, session = null, userId = null, headers = {}, req = null, res = null }) {
+export async function dispatchApiRequest ({ method = 'GET', url = '', body = {}, session = null, userId = null, headers = {}, req = null, res = null, matched = null }) {
 	const parsedUrl = new URL(url.startsWith('/') ? url : `/${url}`, 'http://localhost')
 	const pathname = parsedUrl.pathname
 	const query = Object.fromEntries(parsedUrl.searchParams.entries())
 	const effectiveUserId = userId || session?.user_id || null
 	const normMethod = (method || 'GET').toUpperCase()
-
-	const matched = matchRoute(normMethod, pathname)
-	if (matched) {
-		const { route, params } = matched
+	const resolved = matched || matchRoute(normMethod, pathname)
+	if (resolved) {
+		const { route, params } = resolved
 		const agentId = params.agentId || null
 		checkCapability({
 			userId: effectiveUserId,
@@ -146,7 +143,6 @@ export async function dispatchApiRequest ({ method = 'GET', url = '', body = {},
 			res
 		})
 	}
-
 	const err = new Error(`Endpoint not found: ${normMethod} ${pathname}`)
 	err.status = 404
 	throw err
