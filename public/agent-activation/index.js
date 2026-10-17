@@ -24,20 +24,25 @@ class ActivationModal extends Modal {
 	renderModal () {
 		const existingPhone = this.agent?.phone
 		const isCanceled = this.agent?.status === 'canceled'
+		const isTakeover = this.mode === 'takeover'
+		const titleText = isTakeover ? 'Take Over Billing' : (isCanceled ? 'Re-Activate Subscription' : 'Activate Phone Number')
+		const subtitleText = isTakeover
+			? 'Transfer this agent\'s subscription to your billing account without interrupting phone service.'
+			: 'Choose a local phone number and subscription tier for this agent.'
 		this.inner.innerHTML = `
 			<div class="column tight activation-modal" style="max-width: 540px; margin: auto; padding: 0.5rem 0;">
-				<h2>Activate Phone Number</h2>
-				<p class="small muted" style="margin-bottom: 0.5rem;">Choose a local phone number and subscription tier for this agent.</p>
-				${(existingPhone && isCanceled) ? `
+				<h2>${titleText}</h2>
+				<p class="small muted" style="margin-bottom: 0.5rem;">${subtitleText}</p>
+				${existingPhone ? `
 				<div class="column tight" style="margin-bottom: 0.75rem; padding: 0.6rem; border: 1px solid var(--border); border-radius: var(--button-border-radius); background: var(--input-bg);">
 					<div class="row centerY spread">
 						<span class="bold">Retain Existing Number</span>
-						<span class="badge caps">Grace Period</span>
+						<span class="badge caps">${isCanceled ? 'Grace Period' : 'Current'}</span>
 					</div>
-					<div class="small muted">Your current number (${fmtPhone(existingPhone)}) is reserved for this agent. Keep it or search below for a new one.</div>
+					<div class="small muted">Your current number (${fmtPhone(existingPhone)}) is assigned to this agent. Keep it or search below for a new one.</div>
 				</div>` : ''}
 				<div class="column tight" style="margin-bottom: 0.75rem;">
-					<label for="area-code-input" class="bold">1. Search Available Numbers by Area Code</label>
+					<label for="area-code-input" class="bold">1. Phone Number</label>
 					<div class="row tight">
 						<input type="text" id="area-code-input" placeholder="e.g. 617, 212, 415" maxlength="3" style="max-width: 140px;">
 						<button type="button" id="search-numbers-btn" class="short">Search</button>
@@ -76,7 +81,12 @@ class ActivationModal extends Modal {
 		}
 		this.querySelector('#cancel-btn').onclick = () => this.close()
 		this.querySelector('#checkout-btn').onclick = () => this.proceedToCheckout()
-		this.querySelector('#overages-input').onchange = e => {
+		const overagesInput = this.querySelector('#overages-input')
+		if (this.agent?.allow_overages !== undefined) {
+			this.allowOverages = Boolean(this.agent.allow_overages)
+			overagesInput.checked = this.allowOverages
+		}
+		overagesInput.onchange = e => {
 			this.allowOverages = e.target.checked
 		}
 	}
@@ -87,6 +97,14 @@ class ActivationModal extends Modal {
 				const agentRes = await request(`/api/agents/${this.agentId}`)
 				this.agent = await agentRes.json()
 			}
+			if (this.agent?.plan) {
+				this.selectedPlan = this.agent.plan
+			}
+			if (this.agent?.allow_overages !== undefined) {
+				this.allowOverages = Boolean(this.agent.allow_overages)
+				const overagesInput = this.querySelector('#overages-input')
+				if (overagesInput) overagesInput.checked = this.allowOverages
+			}
 			const res = await request('/api/plans')
 			this.plans = await res.json()
 			this.renderPlans()
@@ -96,12 +114,12 @@ class ActivationModal extends Modal {
 			if (container) container.innerHTML = '<div class="small muted">Failed to load plan pricing.</div>'
 		}
 		const existingPhone = this.agent?.phone
-		if (existingPhone && this.agent?.status === 'canceled') {
+		if (existingPhone) {
 			this.numbers = [{
 				phone_number: existingPhone,
 				friendly_name: `${fmtPhone(existingPhone)} (Keep current number)`,
 				locality: 'Current',
-				region: 'Reserved'
+				region: this.agent?.status === 'canceled' ? 'Reserved' : 'Active'
 			}]
 			this.selectedNumber = existingPhone
 			this.renderNumbers()
@@ -240,7 +258,7 @@ class ActivationModal extends Modal {
 					plan: this.selectedPlan,
 					phone_number: this.selectedNumber,
 					allow_overages: this.allowOverages,
-					return_path: `/agents/${this.agentId}/settings`
+					return_path: `/agents/${this.agentId}/plan`
 				})
 			})
 			const data = await res.json()

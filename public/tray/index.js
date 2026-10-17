@@ -32,6 +32,7 @@ class Tray extends HTMLElement {
 
 	close = () => {
 		this.classList.remove('show')
+		this.inner.innerHTML = ''
 		this.render()
 		this.dispatchEvent(new Event('close'))
 	}

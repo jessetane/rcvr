@@ -19,6 +19,7 @@ import './interactions-index/index.js'
 import './interaction-single/index.js'
 import './agent-nav/index.js'
 import './agent-settings/index.js'
+import './agent-plan/index.js'
 import './agent-team/index.js'
 import './agent-notes/index.js'
 import './agent-test/index.js'
@@ -36,9 +37,9 @@ const routes = [
 	[/^\/agents$/, 'x-agents-index'],
 	[/^\/agents\/new$/, 'x-agent-new'],
 	[/^\/agents\/(?<agentId>[^\/]+)\/settings$/, 'x-agent-settings'],
+	[/^\/agents\/(?<agentId>[^\/]+)\/plan$/, 'x-agent-plan'],
 	[/^\/agents\/(?<agentId>[^\/]+)\/team$/, 'x-agent-team'],
 	[/^\/agents\/(?<agentId>[^\/]+)\/notes$/, 'x-agent-notes'],
-	[/^\/agents\/(?<agentId>[^\/]+)\/test$/, 'x-agent-test'],
 	[/^\/agents\/(?<agentId>[^\/]+)\/interactions\/(?<interactionId>[^\/]+)$/, 'x-interaction-single'],
 	[/^\/agents\/(?<agentId>[^\/]+)$/, 'x-interactions-index']
 ]

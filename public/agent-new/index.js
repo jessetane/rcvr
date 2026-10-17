@@ -142,7 +142,7 @@ class AgentNew extends HTMLElement {
 			})
 			const agent = await res.json()
 			state.data.invalidate('agents')
-			state.url.push(`/agents/${agent.id}/test`, true)
+			state.url.push(`/agents/${agent.id}?test=1`, true)
 		} catch (err) {
 			console.error('Failed to create agent:', err)
 			state.log.error(`Creation failed: ${err.message}`)

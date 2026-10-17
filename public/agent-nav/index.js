@@ -1,6 +1,7 @@
 import hb from 'hyperbind'
 import state from '../state.js'
 import { fmtPhone } from '../util.js'
+import '../agent-test/index.js'
 
 class AgentNav extends HTMLElement {
 	connectedCallback () {
@@ -8,25 +9,58 @@ class AgentNav extends HTMLElement {
 			<div class="row wrap centerY">
 				<a id=phone></a>
 				<a id=interactions-link>Interactions</a>
-				<a id=test-link>Test</a>
 				<a id=team-link>Team</a>
 				<a id=notes-link>Notes</a>
 				<a id=settings-link>Settings</a>
+				<a id=plan-link>Plan</a>
 			</div>
 		`
+		this.querySelector('#phone').addEventListener('click', this.onPhoneClick)
+		state.tray.addEventListener('close', this.onTrayClose)
 		state.addEventListener('change', this.render)
 		this.render()
 	}
 
 	disconnectedCallback () {
+		this.querySelector('#phone')?.removeEventListener('click', this.onPhoneClick)
+		state.tray.removeEventListener('close', this.onTrayClose)
 		state.removeEventListener('change', this.render)
 		state.data.unwatch(this)
+		if (state.tray.classList.contains('show') && state.tray.inner?.querySelector('x-agent-test')) {
+			state.tray.close()
+		}
+	}
+
+	onPhoneClick = (evt) => {
+		evt.preventDefault()
+		const isTestOpen = Boolean(state.url.params?.test)
+		state.url.query({
+			test: isTestOpen ? null : '1',
+			interaction: null
+		})
+	}
+
+	onTrayClose = () => {
+		if (state.url.params?.test) {
+			state.url.query({ test: null })
+		}
 	}
 
 	render = () => {
 		const pathname = state.url.pathname
 		const agentId = state.params.agentId
 		if (!agentId) return
+		const isTestOpen = Boolean(state.url.params?.test)
+		if (isTestOpen) {
+			const existingTest = state.tray.inner?.querySelector('x-agent-test')
+			if (!state.tray.classList.contains('show') || !existingTest || existingTest.agentId !== agentId) {
+				const testEl = document.createElement('x-agent-test')
+				testEl.agentId = agentId
+				state.tray.content = testEl
+			}
+		} else if (state.tray.classList.contains('show') && state.tray.inner?.querySelector('x-agent-test')) {
+			state.tray.close()
+		}
 		const agentKey = `agent/${agentId}`
 		const membersKey = `members/${agentId}`
 		const data = state.data.load([agentKey, membersKey, 'account'], this)
@@ -36,25 +70,21 @@ class AgentNav extends HTMLElement {
 		const myMembership = members.find(m => m.id === account?.user?.id)
 		const isAdmin = myMembership?.role === 'admin'
 		const isStaff = myMembership?.role === 'staff'
-		const phone = agent?.phone ? fmtPhone(agent.phone) : ''
+		const phone = agent?.phone ? fmtPhone(agent.phone) : '(555) 000-0000'
 		const isTeam = pathname === `/agents/${agentId}/team`
 		const isNotes = pathname === `/agents/${agentId}/notes`
 		const isSettings = pathname === `/agents/${agentId}/settings`
-		const isTest = pathname === `/agents/${agentId}/test`
-		const isInteractions = !isTeam && !isNotes && !isSettings && !isTest
+		const isPlan = pathname === `/agents/${agentId}/plan`
+		const isInteractions = !isTeam && !isNotes && !isSettings && !isPlan
 		hb(this, {
 			'#phone': {
-				$class: { hidden: !phone },
-				$attr: { href: `tel:${agent?.phone || phone}` },
+				$class: { bold: isTestOpen },
+				$attr: { href: `${pathname}?test=1` },
 				$text: phone
 			},
 			'#interactions-link': {
 				$class: { bold: isInteractions },
 				$attr: { href: `/agents/${agentId}` }
-			},
-			'#test-link': {
-				$class: { bold: isTest },
-				$attr: { href: `/agents/${agentId}/test` }
 			},
 			'#team-link': {
 				$class: {
@@ -76,6 +106,13 @@ class AgentNav extends HTMLElement {
 					hidden: !isAdmin
 				},
 				$attr: { href: `/agents/${agentId}/settings` }
+			},
+			'#plan-link': {
+				$class: {
+					bold: isPlan,
+					hidden: !isAdmin
+				},
+				$attr: { href: `/agents/${agentId}/plan` }
 			}
 		})
 	}

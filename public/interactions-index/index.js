@@ -86,7 +86,7 @@ class InteractionsIndex extends HTMLElement {
 			const row = e.target.closest('.index-row')
 			if (!row || e.target.nodeName === 'A') return
 			const i = row.item
-			state.url.query({ interaction: i.id })
+			state.url.query({ interaction: i.id, test: null })
 		})
 		this.onTrayClose = () => {
 			if (state.url.params?.interaction) {
@@ -102,7 +102,7 @@ class InteractionsIndex extends HTMLElement {
 		state.removeEventListener('change', this.render)
 		state.data.unwatch(this)
 		state.tray.removeEventListener('close', this.onTrayClose)
-		if (state.tray.classList.contains('show')) {
+		if (state.tray.classList.contains('show') && state.tray.inner?.querySelector('x-interaction-detail')) {
 			state.tray.close()
 		}
 		this.currentInteractionId = null
@@ -124,7 +124,8 @@ class InteractionsIndex extends HTMLElement {
 		const channel = state.url.params?.channel || 'all'
 		const sort = state.url.params?.sort || 'newest'
 		if (interactionId) {
-			if (!state.tray.classList.contains('show') || this.currentInteractionId !== interactionId) {
+			const existingDetail = state.tray.inner?.querySelector('x-interaction-detail')
+			if (!state.tray.classList.contains('show') || !existingDetail || this.currentInteractionId !== interactionId) {
 				const detail = document.createElement('x-interaction-detail')
 				detail.interactionId = interactionId
 				this.currentInteractionId = interactionId
@@ -140,7 +141,7 @@ class InteractionsIndex extends HTMLElement {
 				})
 			}
 		} else {
-			if (state.tray.classList.contains('show')) {
+			if (state.tray.classList.contains('show') && state.tray.inner?.querySelector('x-interaction-detail')) {
 				state.tray.close()
 			}
 			this.currentInteractionId = null

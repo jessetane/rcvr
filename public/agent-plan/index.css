@@ -1,0 +1,11 @@
+x-agent-plan {
+	display: block;
+}
+
+x-agent-plan > * {
+	max-width: 640px;
+}
+
+x-agent-plan #title {
+	margin-bottom: 0.5rem;
+}

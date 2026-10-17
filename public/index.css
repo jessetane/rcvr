@@ -15,6 +15,7 @@
 @import "./interaction-single/index.css";
 @import "./agent-nav/index.css";
 @import "./agent-settings/index.css";
+@import "./agent-plan/index.css";
 @import "./agent-team/index.css";
 @import "./agent-notes/index.css";
 @import "./agent-test/index.css";

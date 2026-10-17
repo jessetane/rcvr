@@ -30,26 +30,27 @@ class AgentTest extends HTMLElement {
 
 	connectedCallback () {
 		this.innerHTML = `
-			<div class="column narrow top">
-				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
-				<x-agent-nav></x-agent-nav>
-				<div id="activation-banner" class="row spread centerY wrap tight hidden" style="padding:0.75rem 1rem; border:1px solid var(--border); border-radius:var(--button-border-radius); background:var(--input-bg); margin-bottom:0.5rem;">
-					<div class="column tight">
-						<div class="row centerY tight">
-							<span class="badge caps">Sandbox Mode</span>
-							<span class="bold">Agent is ready to test</span>
-						</div>
-						<div class="small muted">Ready to receive live customer calls? Choose a local phone number and plan.</div>
+			<div class="column">
+				<div class="column tight">
+					<div class="row spread centerY wrap tight">
+						<h2 id="tray-title">Phone & Test</h2>
+						<a id="live-phone-link" class="small bold hidden"></a>
 					</div>
-					<button id="activate-btn" type="button" class="positive short">Activate Live Number</button>
-				</div>
-				<div class="row spread centerY wrap tight">
-					<h1>In-Browser Test</h1>
 					<div class="small muted row centerY tight wrap">
 						<span>Simulated Caller:</span>
 						<span id="caller-display" class="bold pre"></span>
 						<button id="reset-caller-btn" class="short small" type="button" title="Generate a fresh test caller number">New Caller</button>
 					</div>
+				</div>
+				<div id="activation-banner" class="column tight hidden" style="padding:0.75rem 1rem; border:1px solid var(--border); border-radius:var(--button-border-radius); background:var(--input-bg);">
+					<div class="row spread centerY wrap tight">
+						<div class="row centerY tight">
+							<span class="badge caps">Sandbox Mode</span>
+							<span class="bold small">(555) 000-0000</span>
+						</div>
+						<button id="activate-btn" type="button" class="positive short small">Activate Live Number</button>
+					</div>
+					<div class="small muted">Ready to receive live customer calls? Choose a local phone number and plan.</div>
 				</div>
 				<div id="voice-panel" class="test-card column">
 					<div class="row spread centerY wrap tight">
@@ -60,7 +61,7 @@ class AgentTest extends HTMLElement {
 						</div>
 						<div class="row centerY tight">
 							<button id="mute-btn" class="short small" type="button" disabled>Mute</button>
-							<button id="call-btn" class="positive short" type="button">Start Voice Test</button>
+							<button id="call-btn" class="positive short small" type="button">Start Voice Test</button>
 						</div>
 					</div>
 					<canvas id="waveform" class="waveform-canvas" width="600" height="80"></canvas>
@@ -82,11 +83,11 @@ class AgentTest extends HTMLElement {
 					</form>
 				</div>
 				<div id="extracted-panel" class="test-card column">
-					<div class="row spread centerY tight">
+					<div class="row spread centerY wrap tight">
 						<div class="bold">Extracted Data & Summary</div>
-						<div id="summary-status" class="small muted">Waiting for call/chat interaction...</div>
+						<div id="summary-status" class="small muted">Waiting for interaction...</div>
 					</div>
-					<div id="extracted-fields" class="column tight" style="margin-top:0.5rem;">
+					<div id="extracted-fields" class="column tight" style="margin-top:0.25rem;">
 						<div class="small muted">No structured data extracted yet.</div>
 					</div>
 				</div>
@@ -613,9 +614,13 @@ class AgentTest extends HTMLElement {
 		if (extractedContainer) extractedContainer.innerHTML = extractedHtml
 		const isSandbox = !agent?.phone || agent?.status === 'sandbox'
 		const canActivate = isSandbox || agent?.status === 'canceled'
+		const formattedAgentPhone = agent?.phone ? fmtPhone(agent.phone) : ''
 		hb(this, {
-			'#agent-name': agent?.name || 'Agent',
-			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
+			'#live-phone-link': {
+				$class: { hidden: !formattedAgentPhone },
+				$attr: { href: `tel:${agent?.phone || ''}` },
+				$text: formattedAgentPhone
+			},
 			'#caller-display': this.testCallerPhone ? fmtPhone(this.testCallerPhone) : 'Default',
 			'#summary-status': summaryText,
 			'#activation-banner': {
