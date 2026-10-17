@@ -1,6 +1,6 @@
 import RpcEngine from 'rpc-engine'
 import { getAppName } from './util.js'
-import { dispatchApiRequest, getApiSpec } from './router.js'
+import { executeRoute, getApiSpec, getMcpToolBags } from './router.js'
 import * as interactions from './interactions.js'
 
 export {
@@ -11,33 +11,6 @@ export {
 	dispatchMcp,
 	formatMcpContent,
 	formatMcpError
-}
-
-const apiHttpTool = {
-	name: 'api_http',
-	description: 'Make HTTP requests directly to the REST API. Automatically attaches the user\'s authorization credentials.',
-	inputSchema: {
-		type: 'object',
-		properties: {
-			url: {
-				type: 'string',
-				description: 'Relative API path (e.g. "/api/agents", "/api/agents/xyz/notes", "/api/interactions?limit=10").'
-			},
-			method: {
-				type: 'string',
-				description: 'HTTP method (GET, POST, PUT, PATCH, DELETE). Defaults to GET.'
-			},
-			body: {
-				type: ['object', 'string'],
-				description: 'JSON body object or payload for POST/PUT/PATCH requests.'
-			},
-			headers: {
-				type: 'object',
-				description: 'Optional additional HTTP headers to include with the request.'
-			}
-		},
-		required: ['url']
-	}
 }
 
 const interactionTools = [
@@ -113,7 +86,7 @@ function getPrincipalTools (context = {}) {
 		}))
 	}
 	if (context.userId) {
-		return [apiHttpTool]
+		return getMcpToolBags().map(({ _actions, ...publicTool }) => publicTool)
 	}
 	return []
 }
@@ -133,12 +106,14 @@ function formatMcpError (err) {
 }
 
 async function dispatchMcp (body, context = {}) {
+	const bagDefs = (context.userId && !context.agentId) ? getMcpToolBags() : []
+	const bagMap = new Map(bagDefs.map(b => [b.name, b]))
 	const tools = getPrincipalTools(context)
 	const resources = context.userId ? [
 		{
 			uri: 'mcp://api/spec',
 			name: 'REST API Specification',
-			description: 'OpenAPI 3.0 specification for all REST endpoints accessible via the api_http tool.',
+			description: 'OpenAPI 3.0 specification for all REST endpoints.',
 			mimeType: 'application/json'
 		}
 	] : null
@@ -168,9 +143,12 @@ async function dispatchMcp (body, context = {}) {
 			capabilities.resources = { listChanged: false, subscribe: false }
 		}
 		const methods = {
-			initialize () {
+			initialize (params) {
+				const requestedVersion = params?.protocolVersion
+				const supportedVersions = ['2025-03-26', '2024-11-05']
+				const protocolVersion = supportedVersions.includes(requestedVersion) ? requestedVersion : '2024-11-05'
 				return {
-					protocolVersion: '2024-11-05',
+					protocolVersion,
 					capabilities,
 					serverInfo: { name: getAppName().toLowerCase(), version: '1.0.0' }
 				}
@@ -192,16 +170,43 @@ async function dispatchMcp (body, context = {}) {
 				}
 				try {
 					let res
-					if (context.userId && toolName === 'api_http') {
-						const rawUrl = args.url || ''
-						if (!rawUrl) throw new Error('url is required')
-						const method = (args.method || 'GET').toUpperCase()
-						res = await dispatchApiRequest({
-							method,
-							url: rawUrl,
-							body: args.body || {},
-							userId: context.userId
-						})
+					if (bagMap.has(toolName) && context.userId) {
+						const bag = bagMap.get(toolName)
+						const action = args.action
+						if (!action) {
+							throw new Error(`"action" is required for tool "${toolName}". Valid actions: ${Array.from(bag._actions.keys()).join(', ')}`)
+						}
+						const route = bag._actions.get(action)
+						if (!route) {
+							throw new Error(`Unknown action "${action}" for tool "${toolName}". Valid actions: ${Array.from(bag._actions.keys()).join(', ')}`)
+						}
+						const routeParams = {}
+						for (const paramName of route.paramNames) {
+							if (args[paramName] === undefined || args[paramName] === null || args[paramName] === '') {
+								const err = new Error(`"${paramName}" is required for ${toolName}.${action}`)
+								err.status = 400
+								throw err
+							}
+							routeParams[paramName] = String(args[paramName])
+						}
+						const routeQuery = {}
+						for (const k of Object.keys(route.querySchema || {})) {
+							if (args[k] !== undefined) routeQuery[k] = args[k]
+						}
+						const routeBody = {}
+						for (const [k, v] of Object.entries(args)) {
+							if (k === 'action' || route.paramNames.includes(k) || (route.querySchema && k in route.querySchema)) continue
+							routeBody[k] = v
+						}
+						const reqContext = {
+							userId: context.userId,
+							session: context.session || { id: context.token, user_id: context.userId, is_mcp: true },
+							params: routeParams,
+							query: routeQuery,
+							body: routeBody,
+							headers: {}
+						}
+						res = await executeRoute(route, reqContext)
 					} else {
 						const tool = interactionTools.find(t => t.name === toolName)
 						if (!tool) {

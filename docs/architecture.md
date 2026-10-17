@@ -90,13 +90,13 @@ The platform isolates all operations by agent/tenant:
 
 ### 3. Model Context Protocol (MCP) & OAuth Layer
 - In-call JSON-RPC MCP server (`POST /api/agents/:id/mcp`) exposing real-time telephony tools (`send_sms`, `list_sms`, `search_interactions`, `get_interaction`).
-- Top-level JSON-RPC MCP server exposing the `api_http` tool for unified API access and the `mcp://api/spec` OpenAPI resource.
+- Top-level JSON-RPC MCP server exposing self-documenting domain tool bags (`agents`, `interactions`, `notes`, `members`, `billing`, `mcp_servers`, `account`, `sessions`) and the `mcp://api/spec` OpenAPI resource.
 - RFC 8414 & RFC 9728 OAuth 2.0 Authorization Server with PKCE for external agents and MCP clients (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`).
 - Unified `sessions` table managing all authentication and OAuth lifecycles (`challenge`, `oauth_consent`, `oauth_code`, `oauth_state`, `cookie`, and `bearer`).
 - External MCP client with automated OAuth 2.0 PKCE discovery and tool syncing with voice providers.
 
 ### 4. Backend & AI Orchestration (Node.js)
-- **Universal REST API Router:** Single unified router (`router.js`) serving HTTP clients and MCP `api_http` tool callers with automatic permission gating (`public`, `user`, `agent_member`, `agent_admin`) and OpenAPI 3.0 spec generation (`GET /api/spec`).
+- **Universal REST API Router:** Single unified router (`router.js`) serving HTTP clients and MCP domain tool bags with automatic permission gating (`public`, `user`, `agent_member`, `agent_admin`) and OpenAPI 3.0 spec generation (`GET /api/spec`).
 - **Session Management:** Full session inspection and lifecycle endpoints (`GET /api/sessions`, `DELETE /api/sessions/:id`, `DELETE /api/sessions` for revoking all other sessions).
 - **AI Extraction Engine:** Uses Gemini 3.5 Flash-Lite to extract structured JSON data matching dynamic agent schemas.
 - **WebSocket RPC Server:** Broadcasts team-scoped change events to connected dashboard clients for zero-latency UI updates.

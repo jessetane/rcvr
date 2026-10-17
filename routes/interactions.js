@@ -8,7 +8,14 @@ export function registerInteractionRoutes () {
 	addRoute('GET', '/api/voice/providers/:provider', async ({ params }) => voice.getProviderMetadata(params.provider), {
 		capability: 'voice:read',
 		summary: 'Get voice provider metadata',
-		description: 'Lists available voices and schema for a voice provider (defaults to retell).'
+		description: 'Lists available voices and schema for a voice provider (defaults to retell).',
+		params: {
+			provider: { type: 'string', description: 'Voice provider name (e.g. retell, elevenlabs)' }
+		},
+		mcp: {
+			tool: 'agents',
+			action: 'list_voices'
+		}
 	})
 	addRoute('GET', '/api/agents/:agentId/interactions', async ({ params, query }) => {
 		const limit = parseInt(query.limit) || 100
@@ -18,11 +25,19 @@ export function registerInteractionRoutes () {
 		capability: 'interactions:read',
 		summary: 'List agent interactions',
 		description: 'Retrieves chronological call and SMS interactions for the agent.',
+		params: {
+			agentId: { type: 'string', description: 'Agent ID' }
+		},
 		parameters: {
 			query: {
-				limit: { type: 'integer', default: 100 },
-				offset: { type: 'integer', default: 0 }
+				limit: { type: 'integer', default: 100, description: 'Maximum number of interactions to return' },
+				offset: { type: 'integer', default: 0, description: 'Pagination offset' }
 			}
+		},
+		mcp: {
+			tool: 'interactions',
+			action: 'list',
+			toolDescription: 'List, search, inspect, update, delete, and simulate voice and SMS interactions for an agent'
 		}
 	})
 	addRoute('GET', '/api/agents/:agentId/interactions/search', async ({ params, query }) => {
@@ -34,13 +49,20 @@ export function registerInteractionRoutes () {
 		capability: 'interactions:read',
 		summary: 'Search interactions',
 		description: 'Performs full-text search across transcripts, caller notes, and extracted records.',
+		params: {
+			agentId: { type: 'string', description: 'Agent ID' }
+		},
 		parameters: {
 			query: {
 				q: { type: 'string', description: 'Search term' },
 				query: { type: 'string', description: 'Search term alias' },
-				limit: { type: 'integer', default: 50 },
-				offset: { type: 'integer', default: 0 }
+				limit: { type: 'integer', default: 50, description: 'Maximum number of results' },
+				offset: { type: 'integer', default: 0, description: 'Pagination offset' }
 			}
+		},
+		mcp: {
+			tool: 'interactions',
+			action: 'search'
 		}
 	})
 	addRoute('GET', '/api/agents/:agentId/interactions/:interactionId', async ({ params }) => {
@@ -54,7 +76,15 @@ export function registerInteractionRoutes () {
 	}, {
 		capability: 'interactions:read',
 		summary: 'Get interaction details',
-		description: 'Retrieves full transcript messages, extracted fields, and tool calls for a single interaction.'
+		description: 'Retrieves full transcript messages, extracted fields, and tool calls for a single interaction.',
+		params: {
+			agentId: { type: 'string', description: 'Agent ID' },
+			interactionId: { type: 'string', description: 'Interaction ID' }
+		},
+		mcp: {
+			tool: 'interactions',
+			action: 'get'
+		}
 	})
 	addRoute('DELETE', '/api/agents/:agentId/interactions/:interactionId', async ({ params, userId }) => {
 		interactions.remove(params.agentId, params.interactionId, userId)
@@ -63,7 +93,15 @@ export function registerInteractionRoutes () {
 	}, {
 		capability: 'interactions:delete',
 		summary: 'Delete an interaction',
-		description: 'Permanently deletes an interaction and its transcript records.'
+		description: 'Permanently deletes an interaction and its transcript records.',
+		params: {
+			agentId: { type: 'string', description: 'Agent ID' },
+			interactionId: { type: 'string', description: 'Interaction ID' }
+		},
+		mcp: {
+			tool: 'interactions',
+			action: 'delete'
+		}
 	})
 	addRoute('PATCH', '/api/agents/:agentId/interactions/:interactionId', async ({ params, body, userId }) => {
 		interactions.update(params.agentId, params.interactionId, body, userId)
@@ -73,14 +111,37 @@ export function registerInteractionRoutes () {
 		capability: 'interactions:write',
 		summary: 'Update interaction fields',
 		description: 'Partially updates extracted data or metadata on an interaction.',
+		params: {
+			agentId: { type: 'string', description: 'Agent ID' },
+			interactionId: { type: 'string', description: 'Interaction ID' }
+		},
 		parameters: {
-			body: { type: 'object', description: 'Fields to update' }
+			body: {
+				type: 'object',
+				description: 'Fields to update',
+				properties: {
+					extracted_data: { type: 'object', description: 'Updated extracted structured fields' },
+					notes: { type: 'string', description: 'Staff notes on the interaction' }
+				}
+			}
+		},
+		mcp: {
+			tool: 'interactions',
+			action: 'update'
 		}
 	})
 	addRoute('POST', '/api/agents/:agentId/interactions/:interactionId/nudge', async ({ params }) => sms.nudge(params.agentId, params.interactionId), {
 		capability: 'interactions:write',
 		summary: 'Nudge SMS interaction',
-		description: 'Triggers manual AI continuation / response generation on a pending SMS thread.'
+		description: 'Triggers manual AI continuation / response generation on a pending SMS thread.',
+		params: {
+			agentId: { type: 'string', description: 'Agent ID' },
+			interactionId: { type: 'string', description: 'Interaction ID' }
+		},
+		mcp: {
+			tool: 'interactions',
+			action: 'nudge'
+		}
 	})
 	addRoute('POST', '/api/agents/:agentId/interactions', async ({ params, body, userId }) => {
 		const channel = body?.channel || (body?.message ? 'sms' : 'voice')
@@ -117,6 +178,9 @@ export function registerInteractionRoutes () {
 		capability: 'interactions:write',
 		summary: 'Create or continue an in-browser test interaction',
 		description: 'Creates a new in-browser voice call session (channel="voice") or sends an in-browser SMS message turn (channel="sms") with billable=0.',
+		params: {
+			agentId: { type: 'string', description: 'Agent ID' }
+		},
 		parameters: {
 			body: {
 				type: 'object',
@@ -126,6 +190,10 @@ export function registerInteractionRoutes () {
 					caller_phone: { type: 'string', description: 'Optional simulated +1555... test caller phone number' }
 				}
 			}
+		},
+		mcp: {
+			tool: 'interactions',
+			action: 'simulate'
 		}
 	})
 }

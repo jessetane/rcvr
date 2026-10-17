@@ -33,7 +33,7 @@ A multi-tenant, omnichannel AI interaction management platform that replaces tra
 	- **Custom Extraction Schemas:** Agents define custom JSON extraction schemas for dynamic fields (e.g. caller intent, urgency level, patient details) with schema fallback templates.
 	- **Dynamic Transcripts:** Message-based timeline storage (`interaction_messages`) with on-demand transcript compilation and periodic background reconciliation for pending summaries.
 - **Model Context Protocol (MCP) & Extensibility**
-	- **Top-Level MCP Endpoint:** Connect external AI agents (ChatGPT, Claude, Cursor, Antigravity) directly to `https://<domain>/mcp` via the `api_http` tool and OpenAPI 3.0 specification.
+	- **Top-Level MCP Endpoint:** Connect external AI agents (ChatGPT, Claude, Cursor, Antigravity) directly to `https://<domain>/mcp` via self-documenting domain tool bags and the OpenAPI 3.0 specification.
 	- **OAuth 2.0 Authorization Server:** Full RFC 8414 & RFC 9728 discovery and PKCE authorization server backed by the unified `sessions` table.
 	- **Built-in In-Call Tools:** Real-time telephony tools exposed over agent-specific MCP endpoints (`send_sms` for sending links/intake forms on active calls, `list_sms` for reading incoming texts during calls, `search_interactions` for historical patient context).
 	- **External MCP Server Integration:** Connect third-party MCP servers per agent with automatic OAuth 2.0 PKCE discovery and authorization.

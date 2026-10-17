@@ -77,6 +77,31 @@ function checkCapability ({ userId, agentId, capability, targetUserId, session }
 
 const routes = []
 
+function normalizeFieldSchema (def) {
+	if (!def || typeof def !== 'object') return { type: 'string' }
+	const schema = { type: def.type || 'string' }
+	if (def.description) schema.description = def.description
+	if (def.enum) schema.enum = def.enum
+	if (def.items) schema.items = def.items
+	if (def.default !== undefined) schema.default = def.default
+	return schema
+}
+
+function buildBodyJsonSchema (bodySchema) {
+	if (!bodySchema) return null
+	if (bodySchema.type === 'object' && bodySchema.properties) return bodySchema
+	if (bodySchema.type === 'object' && !bodySchema.properties) return bodySchema
+	const properties = {}
+	const required = []
+	for (const [k, def] of Object.entries(bodySchema)) {
+		properties[k] = normalizeFieldSchema(def)
+		if (def?.required) required.push(k)
+	}
+	const schema = { type: 'object', properties }
+	if (required.length > 0) schema.required = required
+	return schema
+}
+
 export function addRoute (method, path, handler, options = {}) {
 	const paramNames = []
 	const regexStr = '^' + path.replace(/:([a-zA-Z0-9_]+)/g, (_, name) => {
@@ -84,6 +109,9 @@ export function addRoute (method, path, handler, options = {}) {
 		return '([^\\/]+)'
 	}).replace(/\/$/, '') + '\\/?$'
 	const regex = new RegExp(regexStr)
+	const paramsSchema = options.params || options.parameters?.params || options.parameters?.path || {}
+	const querySchema = options.query || options.parameters?.query || {}
+	const bodySchema = options.body || options.parameters?.body || null
 	routes.push({
 		method: method.toUpperCase(),
 		path,
@@ -94,6 +122,10 @@ export function addRoute (method, path, handler, options = {}) {
 		summary: options.summary || '',
 		description: options.description || '',
 		parameters: options.parameters || null,
+		paramsSchema,
+		querySchema,
+		bodySchema,
+		mcp: options.mcp || null,
 		spec: options.spec !== false
 	})
 }
@@ -115,6 +147,26 @@ export function matchRoute (method, pathname) {
 	return null
 }
 
+export async function executeRoute (route, reqContext) {
+	const effectiveUserId = reqContext.userId || reqContext.session?.user_id || null
+	const params = reqContext.params || {}
+	const agentId = params.agentId || null
+	checkCapability({
+		userId: effectiveUserId,
+		agentId,
+		capability: route.capability,
+		targetUserId: params.userId,
+		session: reqContext.session || null
+	})
+	return await route.handler({
+		...reqContext,
+		params,
+		query: reqContext.query || {},
+		body: reqContext.body || {},
+		userId: effectiveUserId
+	})
+}
+
 export async function dispatchApiRequest ({ method = 'GET', url = '', body = {}, session = null, userId = null, headers = {}, req = null, res = null, matched = null }) {
 	const parsedUrl = new URL(url.startsWith('/') ? url : `/${url}`, 'http://localhost')
 	const pathname = parsedUrl.pathname
@@ -124,15 +176,7 @@ export async function dispatchApiRequest ({ method = 'GET', url = '', body = {},
 	const resolved = matched || matchRoute(normMethod, pathname)
 	if (resolved) {
 		const { route, params } = resolved
-		const agentId = params.agentId || null
-		checkCapability({
-			userId: effectiveUserId,
-			agentId,
-			capability: route.capability,
-			targetUserId: params.userId,
-			session
-		})
-		return await route.handler({
+		return await executeRoute(route, {
 			params,
 			query,
 			body,
@@ -156,17 +200,22 @@ export function getApiSpec (title = null, specVersion = version) {
 		if (!paths[openApiPath]) {
 			paths[openApiPath] = {}
 		}
-		const pathParams = (route.path.match(/:([a-zA-Z0-9_]+)/g) || []).map(p => ({
-			name: p.slice(1),
-			in: 'path',
-			required: true,
-			schema: { type: 'string' }
-		}))
-		const queryParams = Object.entries(route.parameters?.query || {}).map(([name, schema]) => ({
+		const pathParams = route.paramNames.map(paramName => {
+			const def = route.paramsSchema?.[paramName] || {}
+			return {
+				name: paramName,
+				in: 'path',
+				required: true,
+				schema: normalizeFieldSchema(def),
+				description: def.description || `${paramName} identifier`
+			}
+		})
+		const queryParams = Object.entries(route.querySchema || {}).map(([name, schema]) => ({
 			name,
 			in: 'query',
-			required: schema.required || false,
-			schema
+			required: Boolean(schema?.required),
+			schema: normalizeFieldSchema(schema),
+			description: schema?.description
 		}))
 		const op = {
 			summary: route.summary || '',
@@ -175,12 +224,13 @@ export function getApiSpec (title = null, specVersion = version) {
 			security: route.capability === 'public' ? [] : [{ SessionCookie: [] }, { BearerAuth: [] }],
 			parameters: [...pathParams, ...queryParams]
 		}
-		if (route.parameters?.body) {
+		const bodyJsonSchema = buildBodyJsonSchema(route.bodySchema)
+		if (bodyJsonSchema) {
 			op.requestBody = {
 				required: true,
 				content: {
 					'application/json': {
-						schema: route.parameters.body
+						schema: bodyJsonSchema
 					}
 				}
 			}
@@ -228,6 +278,74 @@ export function getApiSpec (title = null, specVersion = version) {
 			}
 		}
 	}
+}
+
+export function getMcpToolBags () {
+	const bags = new Map()
+	for (const r of routes) {
+		if (!r.mcp || !r.mcp.tool || !r.mcp.action) continue
+		const { tool, action, toolDescription } = r.mcp
+		let bag = bags.get(tool)
+		if (!bag) {
+			bag = {
+				name: tool,
+				description: toolDescription || `Manage ${tool}`,
+				actions: new Map(),
+				properties: {},
+				actionSummaries: []
+			}
+			bags.set(tool, bag)
+		} else if (toolDescription && bag.description === `Manage ${tool}`) {
+			bag.description = toolDescription
+		}
+		bag.actions.set(action, r)
+		const requiredArgs = []
+		for (const paramName of r.paramNames) {
+			const def = r.paramsSchema?.[paramName] || {}
+			bag.properties[paramName] = normalizeFieldSchema({
+				...def,
+				description: def.description || `${paramName} parameter`
+			})
+			requiredArgs.push(paramName)
+		}
+		for (const [k, def] of Object.entries(r.querySchema || {})) {
+			bag.properties[k] = normalizeFieldSchema(def)
+			if (def?.required) requiredArgs.push(k)
+		}
+		const bodyJsonSchema = buildBodyJsonSchema(r.bodySchema)
+		if (bodyJsonSchema?.properties) {
+			const reqSet = new Set(bodyJsonSchema.required || [])
+			for (const [k, def] of Object.entries(bodyJsonSchema.properties)) {
+				bag.properties[k] = normalizeFieldSchema(def)
+				if (reqSet.has(k) || def?.required) requiredArgs.push(k)
+			}
+		}
+		const reqText = requiredArgs.length > 0 ? ` (requires: ${requiredArgs.join(', ')})` : ''
+		bag.actionSummaries.push(`- "${action}": ${r.summary || r.description || `${r.method} ${r.path}`}${reqText}`)
+	}
+	const tools = []
+	for (const bag of bags.values()) {
+		const actionNames = Array.from(bag.actions.keys())
+		const fullDescription = `${bag.description}.\nAvailable actions:\n${bag.actionSummaries.join('\n')}`
+		tools.push({
+			name: bag.name,
+			description: fullDescription,
+			inputSchema: {
+				type: 'object',
+				properties: {
+					action: {
+						type: 'string',
+						enum: actionNames,
+						description: `Action to perform on ${bag.name}: ${actionNames.join(', ')}`
+					},
+					...bag.properties
+				},
+				required: ['action']
+			},
+			_actions: bag.actions
+		})
+	}
+	return tools
 }
 
 export {

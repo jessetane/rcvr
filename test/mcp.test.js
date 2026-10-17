@@ -385,4 +385,125 @@ test('MCP server and OAuth discovery suite', async (t) => {
 			resourceServer.close()
 		}
 	})
+
+	await t.test('MCP Protocol: domain tool bags list, schema generation, and direct execution', async () => {
+		const { dispatchMcp } = await import('../mcp.js')
+		const phone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
+		const challenge = await auth.createChallenge(phone)
+		const verified = await auth.answerChallenge(challenge.session_id, { code: '000000' })
+		const user = verified.user
+		const context = { userId: user.id, session: verified.session }
+
+		// 1. Initialize supports 2025-03-26
+		const initRes = await dispatchMcp(JSON.stringify({
+			jsonrpc: '2.0',
+			id: 100,
+			method: 'initialize',
+			params: { protocolVersion: '2025-03-26' }
+		}), context)
+		assert.equal(JSON.parse(initRes.body).result.protocolVersion, '2025-03-26')
+
+		// 2. tools/list returns domain tool bags (no api_http proxy fallback)
+		const listRes = await dispatchMcp(JSON.stringify({
+			jsonrpc: '2.0',
+			id: 101,
+			method: 'tools/list',
+			params: {}
+		}), context)
+		const tools = JSON.parse(listRes.body).result.tools
+		const toolNames = tools.map(t => t.name)
+		assert.ok(toolNames.includes('account'))
+		assert.ok(toolNames.includes('sessions'))
+		assert.ok(toolNames.includes('agents'))
+		assert.ok(toolNames.includes('billing'))
+		assert.ok(toolNames.includes('members'))
+		assert.ok(toolNames.includes('notes'))
+		assert.ok(toolNames.includes('mcp_servers'))
+		assert.ok(toolNames.includes('interactions'))
+		assert.equal(toolNames.includes('api_http'), false)
+
+		const agentsTool = tools.find(t => t.name === 'agents')
+		assert.ok(agentsTool.inputSchema.properties.action.enum.includes('create'))
+		assert.ok(agentsTool.inputSchema.properties.action.enum.includes('list'))
+		assert.ok(agentsTool.inputSchema.properties.action.enum.includes('get'))
+		assert.ok(agentsTool.inputSchema.properties.agentId)
+		assert.ok(agentsTool.description.includes('"create"'))
+
+		// 3. Call agents.create -> notes.create -> notes.list -> account.get via tool bags
+		const createAgentRes = await dispatchMcp(JSON.stringify({
+			jsonrpc: '2.0',
+			id: 102,
+			method: 'tools/call',
+			params: {
+				name: 'agents',
+				arguments: {
+					action: 'create',
+					name: 'Tool Bag Triage Agent',
+					template: 'front-desk'
+				}
+			}
+		}), context)
+		const createdAgent = JSON.parse(JSON.parse(createAgentRes.body).result.content[0].text)
+		assert.ok(createdAgent.id)
+		assert.equal(createdAgent.name, 'Tool Bag Triage Agent')
+
+		const createNoteRes = await dispatchMcp(JSON.stringify({
+			jsonrpc: '2.0',
+			id: 103,
+			method: 'tools/call',
+			params: {
+				name: 'notes',
+				arguments: {
+					action: 'create',
+					agentId: createdAgent.id,
+					content: 'Dr. Smith is out until 2pm'
+				}
+			}
+		}), context)
+		const createdNote = JSON.parse(JSON.parse(createNoteRes.body).result.content[0].text)
+		assert.ok(createdNote.id)
+		assert.equal(createdNote.content, 'Dr. Smith is out until 2pm')
+
+		const listNotesRes = await dispatchMcp(JSON.stringify({
+			jsonrpc: '2.0',
+			id: 104,
+			method: 'tools/call',
+			params: {
+				name: 'notes',
+				arguments: {
+					action: 'list',
+					agentId: createdAgent.id
+				}
+			}
+		}), context)
+		const notesList = JSON.parse(JSON.parse(listNotesRes.body).result.content[0].text)
+		assert.equal(notesList.length, 1)
+		assert.equal(notesList[0].id, createdNote.id)
+
+		const accountRes = await dispatchMcp(JSON.stringify({
+			jsonrpc: '2.0',
+			id: 105,
+			method: 'tools/call',
+			params: {
+				name: 'account',
+				arguments: { action: 'get' }
+			}
+		}), context)
+		const accountObj = JSON.parse(JSON.parse(accountRes.body).result.content[0].text)
+		assert.equal(accountObj.user.id, user.id)
+
+		// 4. Missing required path parameter returns error
+		const missingParamRes = await dispatchMcp(JSON.stringify({
+			jsonrpc: '2.0',
+			id: 106,
+			method: 'tools/call',
+			params: {
+				name: 'notes',
+				arguments: { action: 'list' }
+			}
+		}), context)
+		const missingParamParsed = JSON.parse(missingParamRes.body).result
+		assert.equal(missingParamParsed.isError, true)
+		assert.match(missingParamParsed.content[0].text, /"agentId" is required for notes\.list/)
+	})
 })

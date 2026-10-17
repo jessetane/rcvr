@@ -193,7 +193,12 @@ export function registerAuthRoutes () {
 	addRoute('GET', '/api/account', async ({ userId, session }) => account.getAccount(userId, session?.id), {
 		capability: 'account:read',
 		summary: 'Get current user account and sessions',
-		description: 'Retrieves profile information, linked identities, security settings, and active sessions for the authenticated user.'
+		description: 'Retrieves profile information, linked identities, security settings, and active sessions for the authenticated user.',
+		mcp: {
+			tool: 'account',
+			action: 'get',
+			toolDescription: 'Inspect and manage the signed-in user account, security settings, and linked identities'
+		}
 	})
 	addRoute('PATCH', '/api/account/security', async ({ userId, body }) => account.updateSecuritySettings(userId, body), {
 		capability: 'account:write',
@@ -207,12 +212,20 @@ export function registerAuthRoutes () {
 					display_name: { type: 'string', description: 'User display name' }
 				}
 			}
+		},
+		mcp: {
+			tool: 'account',
+			action: 'update_security'
 		}
 	})
 	addRoute('GET', '/api/account/identities', async ({ userId }) => account.listIdentities(userId), {
 		capability: 'account:read',
 		summary: 'List linked authentication identities',
-		description: 'Lists all verified authentication identities (email, phone, oauth) linked to this account.'
+		description: 'Lists all verified authentication identities (email, phone, oauth) linked to this account.',
+		mcp: {
+			tool: 'account',
+			action: 'list_identities'
+		}
 	})
 	addRoute('POST', '/api/account/identities/request', async ({ userId, body, req, headers }) => {
 		const ua = req?.headers?.['user-agent'] || headers?.['user-agent']
@@ -240,6 +253,10 @@ export function registerAuthRoutes () {
 					return_to: { type: 'string', description: 'Optional return URL' }
 				}
 			}
+		},
+		mcp: {
+			tool: 'account',
+			action: 'request_identity_link'
 		}
 	})
 	addRoute('POST', '/api/account/identities/verify', async ({ userId, body, session, req, headers }) => {
@@ -260,17 +277,31 @@ export function registerAuthRoutes () {
 					code: { type: 'string', description: '6-digit verification code' }
 				}
 			}
+		},
+		mcp: {
+			tool: 'account',
+			action: 'verify_identity_link'
 		}
 	})
 	addRoute('DELETE', '/api/account/identities/:identityId', async ({ userId, params }) => account.unlinkIdentity(userId, params.identityId), {
 		capability: 'account:write',
 		summary: 'Unlink an identity',
-		description: 'Removes an authentication identity from the account.'
+		description: 'Removes an authentication identity from the account.',
+		params: {
+			identityId: { type: 'string', description: 'ID of the linked identity to remove' }
+		},
+		mcp: {
+			tool: 'account',
+			action: 'unlink_identity'
+		}
 	})
 	addRoute('PATCH', '/api/account/identities/:identityId', async ({ userId, params, body }) => account.updateIdentity(userId, params.identityId, body), {
 		capability: 'account:write',
 		summary: 'Update identity preferences',
 		description: 'Updates is_contact and is_profile flags for a linked identity.',
+		params: {
+			identityId: { type: 'string', description: 'ID of the linked identity to update' }
+		},
 		parameters: {
 			body: {
 				type: 'object',
@@ -279,12 +310,21 @@ export function registerAuthRoutes () {
 					is_profile: { type: 'boolean', description: 'Whether this identity is used as the primary display handle' }
 				}
 			}
+		},
+		mcp: {
+			tool: 'account',
+			action: 'update_identity'
 		}
 	})
 	addRoute('GET', '/api/sessions', async ({ userId, session }) => sessions.listSessions(userId, session?.id), {
 		capability: 'sessions:read',
 		summary: 'List active sessions',
-		description: 'Returns all active login sessions and device information for the authenticated user.'
+		description: 'Returns all active login sessions and device information for the authenticated user.',
+		mcp: {
+			tool: 'sessions',
+			action: 'list',
+			toolDescription: 'Inspect and revoke active authentication sessions and tokens'
+		}
 	})
 	addRoute('DELETE', '/api/sessions/current', async ({ session, req, res, headers }) => {
 		const cookies = parseCookies(req?.headers?.cookie || headers?.cookie || '')
@@ -310,7 +350,14 @@ export function registerAuthRoutes () {
 	}, {
 		capability: 'sessions:write',
 		summary: 'Revoke specific session',
-		description: 'Revokes and deletes a specific session by ID.'
+		description: 'Revokes and deletes a specific session by ID.',
+		params: {
+			sessionId: { type: 'string', description: 'ID of the session to revoke' }
+		},
+		mcp: {
+			tool: 'sessions',
+			action: 'revoke'
+		}
 	})
 	addRoute('DELETE', '/api/sessions', async ({ userId, session }) => {
 		sessions.deleteOtherSessions(userId, session?.id)
@@ -318,6 +365,10 @@ export function registerAuthRoutes () {
 	}, {
 		capability: 'sessions:write',
 		summary: 'Revoke other active sessions',
-		description: 'Revokes all active sessions for the current user except the current active session.'
+		description: 'Revokes all active sessions for the current user except the current active session.',
+		mcp: {
+			tool: 'sessions',
+			action: 'revoke_others'
+		}
 	})
 }
