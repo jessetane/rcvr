@@ -21,7 +21,6 @@ export function registerAgentRoutes () {
 		summary: 'List agent starter templates',
 		description: 'Returns all available pre-defined agent starter templates.'
 	})
-
 	addRoute('GET', '/api/templates/:templateId', async ({ params }) => {
 		const template = templates.getTemplate(params.templateId)
 		if (!template) {
@@ -33,9 +32,13 @@ export function registerAgentRoutes () {
 	}, {
 		capability: 'public',
 		summary: 'Get agent starter template',
-		description: 'Retrieves full template metadata, prompt, voice settings, and extraction schema.'
+		description: 'Retrieves full template metadata, prompt, voice settings, and extraction schema.',
+		parameters: {
+			path: {
+				templateId: { type: 'string', description: 'Template identifier' }
+			}
+		}
 	})
-
 	addRoute('GET', '/api/phone-numbers', async ({ query }) => {
 		const areaCode = query?.area_code || query?.areacode || query?.areaCode || '617'
 		const limit = query?.limit ? Number(query.limit) : 10
@@ -43,21 +46,40 @@ export function registerAgentRoutes () {
 	}, {
 		capability: 'user',
 		summary: 'Search available local phone numbers',
-		description: 'Searches for available local US phone numbers by area code before agent checkout or provisioning.'
+		description: 'Searches for available local US phone numbers by area code before agent checkout or provisioning.',
+		parameters: {
+			query: {
+				area_code: { type: 'string', description: '3-digit US area code (e.g. 617, 415, 212)' },
+				limit: { type: 'integer', description: 'Maximum number of candidate numbers to return (default 10, max 30)' }
+			}
+		}
 	})
-
 	addRoute('POST', '/api/agents', async ({ body, userId }) => agents.create(body, userId), {
 		capability: 'user',
 		summary: 'Create new agent',
-		description: 'Creates a new sandbox agent with defaults or from a selected starter template.'
+		description: 'Creates a new sandbox agent with defaults or from a selected starter template.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					name: { type: 'string', description: 'Agent name' },
+					description: { type: 'string', description: 'Agent description' },
+					template: { type: 'string', description: 'Optional template identifier (e.g. receiver, front-desk, dispatch, clinical)' },
+					template_id: { type: 'string', description: 'Alias for template' },
+					system_prompt: { type: 'string', description: 'Custom system prompt override' },
+					first_message: { type: 'string', description: 'Custom first message greeting override' },
+					schema: { type: 'string', description: 'Custom JSON extraction schema' },
+					emergency_phone: { type: 'string', description: 'Emergency callback phone' },
+					timezone: { type: 'string', description: 'Agent timezone' }
+				}
+			}
+		}
 	})
-
 	addRoute('GET', '/api/agents', async ({ userId }) => agents.list(userId), {
 		capability: 'agent:list',
 		summary: 'List agents',
 		description: 'Returns all agents that the authenticated user belongs to.'
 	})
-
 	addRoute('GET', '/api/agents/:agentId', async ({ params }) => {
 		const agent = agents.get(params.agentId)
 		if (!agent) {
@@ -71,16 +93,17 @@ export function registerAgentRoutes () {
 		summary: 'Get agent details',
 		description: 'Retrieves configuration, voice settings, and metadata for a specific agent.'
 	})
-
 	addRoute('POST', '/api/agents/:agentId', async ({ params, body, userId }) => {
 		await agents.update(params.agentId, body, userId)
 		return { ok: true }
 	}, {
 		capability: 'agent:write',
 		summary: 'Update agent details',
-		description: 'Updates agent configuration (prompt, name, phone, voice provider, tools, routing).'
+		description: 'Updates agent configuration (prompt, name, phone, voice provider, tools, routing).',
+		parameters: {
+			body: { type: 'object', description: 'Agent fields to update' }
+		}
 	})
-
 	addRoute('DELETE', '/api/agents/:agentId', async ({ params, userId }) => {
 		await agents.deleteAgent(params.agentId, userId)
 		return { ok: true }
@@ -89,7 +112,6 @@ export function registerAgentRoutes () {
 		summary: 'Cancel agent subscription and initiate phone release',
 		description: 'Cancels the active Stripe subscription and initiates agent cancellation with a 3-day disaster recovery grace period before phone release and sandbox transition.'
 	})
-
 	addRoute('POST', '/api/agents/:agentId/checkout', async ({ params, body, userId }) => {
 		const plan = body?.plan || 'starter'
 		const phoneNumber = body?.phone_number || body?.phoneNumber || null
@@ -105,9 +127,20 @@ export function registerAgentRoutes () {
 	}, {
 		capability: 'agent:billing',
 		summary: 'Create Stripe Checkout session for agent subscription',
-		description: 'Creates a Stripe Checkout Session to subscribe the agent to Starter, Pro, or Business plan with a selected phone number.'
+		description: 'Creates a Stripe Checkout Session to subscribe the agent to Starter, Pro, or Business plan with a selected phone number.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['phone_number'],
+				properties: {
+					plan: { type: 'string', enum: ['starter', 'pro', 'business'], default: 'starter', description: 'Subscription tier' },
+					phone_number: { type: 'string', description: 'Selected E.164 phone number to purchase on successful checkout' },
+					allow_overages: { type: 'boolean', description: 'Whether to allow metered overages beyond included quota' },
+					return_path: { type: 'string', description: 'Optional relative path to return to after checkout' }
+				}
+			}
+		}
 	})
-
 	addRoute('POST', '/api/agents/:agentId/billing-portal', async ({ params, body }) => {
 		const returnPath = body?.return_path || body?.returnPath || null
 		return billing.createPortalSession(params.agentId, {
@@ -116,9 +149,16 @@ export function registerAgentRoutes () {
 	}, {
 		capability: 'agent:billing',
 		summary: 'Create Billing Customer Portal session',
-		description: 'Generates a billing Customer Portal session URL for managing payment methods and invoices.'
+		description: 'Generates a billing Customer Portal session URL for managing payment methods and invoices.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					return_path: { type: 'string', description: 'Optional relative path to return to from portal' }
+				}
+			}
+		}
 	})
-
 	addRoute('GET', '/api/agents/:agentId/usage', async ({ params }) => {
 		const usage = await getUsage(params.agentId)
 		if (!usage) {
@@ -132,31 +172,50 @@ export function registerAgentRoutes () {
 		summary: 'Get agent interaction usage and allowance',
 		description: 'Returns the current billing cycle interaction count, plan allowance, overage permissions, and cap status for the agent.'
 	})
-
 	addRoute('GET', '/api/agents/:agentId/members', async ({ params }) => agents.listMembers(params.agentId), {
 		capability: 'members:read',
 		summary: 'List agent team members',
 		description: 'Returns all users and roles assigned to an agent.'
 	})
-
 	addRoute('POST', '/api/agents/:agentId/members', async ({ params, body, userId }) => {
 		agents.addMember(params.agentId, body, userId)
 		return { ok: true }
 	}, {
 		capability: 'members:write',
 		summary: 'Add agent team member',
-		description: 'Invites or adds a user to the agent team with role admin, staff, or developer.'
+		description: 'Invites or adds a user to the agent team with role admin, staff, or developer.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['identifier'],
+				properties: {
+					identifier: { type: 'string', description: 'User phone or email' },
+					role: { type: 'string', enum: ['admin', 'staff', 'developer'], default: 'staff' }
+				}
+			}
+		}
 	})
-
 	addRoute('PUT', '/api/agents/:agentId/members/:userId', async ({ params, body, userId }) => {
 		await agents.updateMember(params.agentId, params.userId, body, userId)
 		return { ok: true }
 	}, {
 		capability: 'members:write',
 		summary: 'Update member',
-		description: 'Updates the role and configuration of a team member on an agent.'
+		description: 'Updates the role and configuration of a team member on an agent.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					role: { type: 'string', enum: ['admin', 'staff', 'developer'] },
+					display_name: { type: 'string', description: 'Display name' },
+					email: { type: 'string', description: 'Alert email' },
+					phone: { type: 'string', description: 'Call transfer phone number' },
+					on_call: { type: 'boolean', description: 'Whether the member is on call' },
+					description: { type: 'string', description: 'Role or job functions' }
+				}
+			}
+		}
 	})
-
 	addRoute('DELETE', '/api/agents/:agentId/members/:userId', async ({ params, userId }) => {
 		agents.removeMember(params.agentId, params.userId, userId)
 		return { ok: true }
@@ -165,19 +224,26 @@ export function registerAgentRoutes () {
 		summary: 'Remove member from agent',
 		description: 'Removes a team member from an agent.'
 	})
-
 	addRoute('GET', '/api/agents/:agentId/notes', async ({ params }) => notes.list(params.agentId), {
 		capability: 'notes:read',
 		summary: 'List active agent notes',
 		description: 'Returns dynamic instructions and active context notes for the agent.'
 	})
-
 	addRoute('POST', '/api/agents/:agentId/notes', async ({ params, body, userId }) => notes.create(params.agentId, body, userId), {
 		capability: 'notes:write',
 		summary: 'Create an agent note',
-		description: 'Adds a dynamic note or temporary instruction for an agent.'
+		description: 'Adds a dynamic note or temporary instruction for an agent.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['content'],
+				properties: {
+					content: { type: 'string', description: 'Note content or instruction text' },
+					expires_at: { type: 'string', description: 'Optional ISO timestamp when note expires' }
+				}
+			}
+		}
 	})
-
 	addRoute('DELETE', '/api/agents/:agentId/notes/:noteId', async ({ params, userId }) => {
 		await notes.remove(params.agentId, params.noteId, userId)
 		return { ok: true }
@@ -186,19 +252,25 @@ export function registerAgentRoutes () {
 		summary: 'Delete an agent note',
 		description: 'Removes an active note from an agent.'
 	})
-
 	addRoute('PATCH', '/api/agents/:agentId/notes/:noteId', async ({ params, body, userId }) => notes.update(params.agentId, params.noteId, body, userId), {
 		capability: 'notes:write',
 		summary: 'Update an agent note',
-		description: 'Updates note content or expiration.'
+		description: 'Updates note content or expiration.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					content: { type: 'string' },
+					expires_at: { type: 'string' }
+				}
+			}
+		}
 	})
-
 	addRoute('PUT', '/api/agents/:agentId/notes/:noteId', async ({ params, body, userId }) => notes.update(params.agentId, params.noteId, body, userId), {
 		capability: 'notes:write',
 		summary: 'Replace an agent note',
 		description: 'Updates or replaces note content and expiration.'
 	})
-
 	addRoute('GET', '/api/agents/:agentId/mcp-servers', async ({ params }) => {
 		const servers = listMcpServers(params.agentId)
 		return servers.map(({ token, ...server }) => ({
@@ -210,7 +282,6 @@ export function registerAgentRoutes () {
 		summary: 'List connected MCP servers',
 		description: 'Lists all third-party Model Context Protocol tool servers connected to this agent.'
 	})
-
 	addRoute('POST', '/api/agents/:agentId/mcp-servers/discover', async ({ body }) => {
 		if (!body.url) {
 			const err = new Error('url required')
@@ -222,9 +293,17 @@ export function registerAgentRoutes () {
 	}, {
 		capability: 'mcp:read',
 		summary: 'Discover MCP OAuth metadata',
-		description: 'Probes .well-known oauth endpoints for a given MCP server URL.'
+		description: 'Probes .well-known oauth endpoints for a given MCP server URL.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['url'],
+				properties: {
+					url: { type: 'string', description: 'MCP server URL' }
+				}
+			}
+		}
 	})
-
 	addRoute('POST', '/api/agents/:agentId/mcp-servers', async ({ params, body }) => {
 		const { url: mcpUrl, token, name } = body
 		if (!mcpUrl) {
@@ -239,9 +318,19 @@ export function registerAgentRoutes () {
 	}, {
 		capability: 'mcp:write',
 		summary: 'Connect an MCP server',
-		description: 'Attaches an external MCP tool server to the agent and synchronizes tool definitions with the voice provider.'
+		description: 'Attaches an external MCP tool server to the agent and synchronizes tool definitions with the voice provider.',
+		parameters: {
+			body: {
+				type: 'object',
+				required: ['url'],
+				properties: {
+					url: { type: 'string', description: 'MCP server endpoint URL' },
+					token: { type: 'string', description: 'Optional Bearer token' },
+					name: { type: 'string', description: 'Optional display name' }
+				}
+			}
+		}
 	})
-
 	addRoute('DELETE', '/api/agents/:agentId/mcp-servers/:serverId', async ({ params }) => {
 		removeMcpServer(params.agentId, params.serverId)
 		await syncVoiceTools(params.agentId)
@@ -251,7 +340,6 @@ export function registerAgentRoutes () {
 		summary: 'Disconnect an MCP server',
 		description: 'Removes an MCP server from the agent and updates voice provider tool bindings.'
 	})
-
 	addRoute('GET', '/api/agents/:agentId/mcp-servers/oauth/start', async ({ params, query, req, res }) => {
 		const mcpUrl = query?.url
 		const { redirectUrl } = await agents.startMcpServerOAuth(params.agentId, mcpUrl, getBaseUrl(req))
@@ -265,9 +353,13 @@ export function registerAgentRoutes () {
 	}, {
 		capability: '*',
 		summary: 'Initiate MCP OAuth flow',
-		description: 'Initiates OAuth PKCE authorization flow for a third-party MCP server.'
+		description: 'Initiates OAuth PKCE authorization flow for a third-party MCP server.',
+		parameters: {
+			query: {
+				url: { type: 'string', required: true, description: 'MCP server URL' }
+			}
+		}
 	})
-
 	addRoute('GET', '/api/mcp/oauth/callback', async ({ query, res }) => {
 		const { redirectPath } = await agents.completeMcpServerOAuth({
 			code: query?.code,
@@ -284,9 +376,15 @@ export function registerAgentRoutes () {
 	}, {
 		capability: 'public',
 		summary: 'Complete MCP OAuth flow',
-		description: 'Completes OAuth token exchange from third-party MCP server callback.'
+		description: 'Completes OAuth token exchange from third-party MCP server callback.',
+		parameters: {
+			query: {
+				code: { type: 'string' },
+				state: { type: 'string' },
+				error: { type: 'string' }
+			}
+		}
 	})
-
 	addRoute('GET', '/api/plans', async () => billing.getCatalog(), {
 		capability: 'public',
 		summary: 'List subscription plans and pricing',

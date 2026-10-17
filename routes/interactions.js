@@ -10,7 +10,6 @@ export function registerInteractionRoutes () {
 		summary: 'Get voice provider metadata',
 		description: 'Lists available voices and schema for a voice provider (defaults to retell).'
 	})
-
 	addRoute('GET', '/api/agents/:agentId/interactions', async ({ params, query }) => {
 		const limit = parseInt(query.limit) || 100
 		const offset = parseInt(query.offset) || 0
@@ -18,9 +17,14 @@ export function registerInteractionRoutes () {
 	}, {
 		capability: 'interactions:read',
 		summary: 'List agent interactions',
-		description: 'Retrieves chronological call and SMS interactions for the agent.'
+		description: 'Retrieves chronological call and SMS interactions for the agent.',
+		parameters: {
+			query: {
+				limit: { type: 'integer', default: 100 },
+				offset: { type: 'integer', default: 0 }
+			}
+		}
 	})
-
 	addRoute('GET', '/api/agents/:agentId/interactions/search', async ({ params, query }) => {
 		const q = query.q || query.query || ''
 		const limit = parseInt(query.limit) || 50
@@ -29,9 +33,16 @@ export function registerInteractionRoutes () {
 	}, {
 		capability: 'interactions:read',
 		summary: 'Search interactions',
-		description: 'Performs full-text search across transcripts, caller notes, and extracted records.'
+		description: 'Performs full-text search across transcripts, caller notes, and extracted records.',
+		parameters: {
+			query: {
+				q: { type: 'string', description: 'Search term' },
+				query: { type: 'string', description: 'Search term alias' },
+				limit: { type: 'integer', default: 50 },
+				offset: { type: 'integer', default: 0 }
+			}
+		}
 	})
-
 	addRoute('GET', '/api/agents/:agentId/interactions/:interactionId', async ({ params }) => {
 		const interaction = interactions.get(params.agentId, params.interactionId)
 		if (!interaction) {
@@ -45,7 +56,6 @@ export function registerInteractionRoutes () {
 		summary: 'Get interaction details',
 		description: 'Retrieves full transcript messages, extracted fields, and tool calls for a single interaction.'
 	})
-
 	addRoute('DELETE', '/api/agents/:agentId/interactions/:interactionId', async ({ params, userId }) => {
 		interactions.remove(params.agentId, params.interactionId, userId)
 		notifyChange({ agentId: params.agentId, interactionId: params.interactionId })
@@ -55,7 +65,6 @@ export function registerInteractionRoutes () {
 		summary: 'Delete an interaction',
 		description: 'Permanently deletes an interaction and its transcript records.'
 	})
-
 	addRoute('PATCH', '/api/agents/:agentId/interactions/:interactionId', async ({ params, body, userId }) => {
 		interactions.update(params.agentId, params.interactionId, body, userId)
 		notifyChange({ agentId: params.agentId, interactionId: params.interactionId })
@@ -63,15 +72,16 @@ export function registerInteractionRoutes () {
 	}, {
 		capability: 'interactions:write',
 		summary: 'Update interaction fields',
-		description: 'Partially updates extracted data or metadata on an interaction.'
+		description: 'Partially updates extracted data or metadata on an interaction.',
+		parameters: {
+			body: { type: 'object', description: 'Fields to update' }
+		}
 	})
-
 	addRoute('POST', '/api/agents/:agentId/interactions/:interactionId/nudge', async ({ params }) => sms.nudge(params.agentId, params.interactionId), {
 		capability: 'interactions:write',
 		summary: 'Nudge SMS interaction',
 		description: 'Triggers manual AI continuation / response generation on a pending SMS thread.'
 	})
-
 	addRoute('POST', '/api/agents/:agentId/interactions', async ({ params, body, userId }) => {
 		const channel = body?.channel || (body?.message ? 'sms' : 'voice')
 		const callerPhone = body?.caller_phone || body?.callerPhone || null
@@ -106,6 +116,16 @@ export function registerInteractionRoutes () {
 	}, {
 		capability: 'interactions:write',
 		summary: 'Create or continue an in-browser test interaction',
-		description: 'Creates a new in-browser voice call session (channel="voice") or sends an in-browser SMS message turn (channel="sms") with billable=0.'
+		description: 'Creates a new in-browser voice call session (channel="voice") or sends an in-browser SMS message turn (channel="sms") with billable=0.',
+		parameters: {
+			body: {
+				type: 'object',
+				properties: {
+					channel: { type: 'string', enum: ['voice', 'sms'], description: 'Interaction channel (defaults to "sms" if message is provided, otherwise "voice")' },
+					message: { type: 'string', description: 'Message text to send when channel is "sms"' },
+					caller_phone: { type: 'string', description: 'Optional simulated +1555... test caller phone number' }
+				}
+			}
+		}
 	})
 }
