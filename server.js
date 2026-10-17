@@ -2,7 +2,7 @@ import 'dotenv/config'
 import http from 'http'
 import { WebSocketServer } from 'ws'
 import RpcEngine from 'rpc-engine'
-import { runMigrations } from './db.js'
+import db, { runMigrations } from './db.js'
 import * as rest from './rest.js'
 import * as agents from './agents.js'
 import * as interactions from './interactions.js'
@@ -60,3 +60,25 @@ function notifyWsClients (payload) {
 }
 
 onChange(notifyWsClients)
+
+if (process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
+	process.on('uncaughtException', err => {
+		console.error('[uncaughtException]', err)
+	})
+	process.on('unhandledRejection', reason => {
+		console.error('[unhandledRejection]', reason)
+	})
+
+	function shutdown () {
+		wsServer.close()
+		server.close(() => {
+			try {
+				db.close()
+			} catch {}
+			process.exit(0)
+		})
+	}
+	process.on('SIGTERM', shutdown)
+	process.on('SIGINT', shutdown)
+}
+export { server, wsServer }
