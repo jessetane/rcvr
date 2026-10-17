@@ -277,7 +277,7 @@ async function handleHttpRequest (req, res) {
 				res,
 				matched
 			})
-			if (res.writableEnded) return
+			if (res.writableEnded || res.headersSent) return
 			if (pathname.startsWith('/.well-known/')) {
 				res.writeHead(200, {
 					'Content-Type': 'application/json; charset=utf-8',
@@ -287,7 +287,7 @@ async function handleHttpRequest (req, res) {
 			}
 			return send(res, 200, result ?? { ok: true })
 		} catch (err) {
-			if (res.writableEnded) return
+			if (res.writableEnded || res.headersSent) return
 			if (!process.env.NODE_TEST_CONTEXT) {
 				console.error(err)
 			}

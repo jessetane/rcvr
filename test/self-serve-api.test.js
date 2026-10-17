@@ -226,13 +226,16 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 			req.headers = { host: 'localhost', ...headers }
 			const res = new EventEmitter()
 			res.headers = {}
+			res.chunks = []
 			res.setHeader = (k, v) => { res.headers[k] = v }
-			res.writeHead = (code, h) => { res.statusCode = code; Object.assign(res.headers, h) }
+			res.writeHead = (code, h) => { res.statusCode = code; res.headersSent = true; Object.assign(res.headers, h) }
+			res.write = (chunk) => { res.chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); return true }
 			const done = new Promise(resolve => {
 				res.end = (data) => {
-					res.body = data
+					if (data !== undefined) res.write(data)
+					res.body = res.chunks.length === 1 ? res.chunks[0].toString('utf8') : (res.chunks.length > 1 ? Buffer.concat(res.chunks).toString('utf8') : data)
 					res.writableEnded = true
-					resolve({ statusCode: res.statusCode || 200, headers: res.headers, body: data })
+					resolve({ statusCode: res.statusCode || 200, headers: res.headers, body: res.body })
 				}
 			})
 			setImmediate(() => {
@@ -286,5 +289,87 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 		const notFoundOut = await notFoundCall.done
 		assert.equal(notFoundOut.statusCode, 404)
 		assert.match(JSON.parse(notFoundOut.body).error_description, /Endpoint not found/)
+
+		// Verify Twilio signature enforcement on /webhook/sms when X-Twilio-Signature is present
+		const badSigCall = makeReqRes({
+			method: 'POST',
+			url: '/webhook/sms',
+			headers: {
+				'content-type': 'application/x-www-form-urlencoded',
+				'x-twilio-signature': 'invalid_signature'
+			},
+			body: 'From=%2B16175550199&To=%2B16175550100&Body=Hello'
+		})
+		handleHttpRequest(badSigCall.req, badSigCall.res)
+		const badSigOut = await badSigCall.done
+		assert.equal(badSigOut.statusCode, 401)
+
+		// Verify team-scoped media access on GET /api/media/:filename
+		const fs = await import('fs')
+		const path = await import('path')
+		const mediaDir = path.join(process.cwd(), 'data', 'media')
+		fs.mkdirSync(mediaDir, { recursive: true })
+		const testFilename = `test_media_${Date.now()}.png`
+		const testFilePath = path.join(mediaDir, testFilename)
+		fs.writeFileSync(testFilePath, Buffer.from('89504e470d0a1a0a', 'hex'))
+		try {
+			const inter = db.prepare(`
+				INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel)
+				VALUES (?, ?, '+15551234567', 'sms')
+				RETURNING id
+			`).get(`conv_media_${Date.now()}`, agent.id)
+			db.prepare(`
+				INSERT INTO interaction_messages (interaction_id, channel, role, type, content, media_url)
+				VALUES (?, 'sms', 'user', 'image', 'test photo', ?)
+			`).run(inter.id, `/api/media/${testFilename}`)
+
+			// Unauthenticated request -> 401
+			const unauthMedia = makeReqRes({ method: 'GET', url: `/api/media/${testFilename}` })
+			handleHttpRequest(unauthMedia.req, unauthMedia.res)
+			const unauthMediaOut = await unauthMedia.done
+			assert.equal(unauthMediaOut.statusCode, 401)
+
+			// Non-member user -> 403
+			const outsiderId = 'outsider_' + Math.random().toString(36).slice(2, 8)
+			const outsiderSess = 'outsider_sess_' + Math.random().toString(36).slice(2, 8)
+			db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Outsider')`).run(outsiderId)
+			db.prepare(`INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))`).run(outsiderSess, outsiderId)
+			const forbiddenMedia = makeReqRes({
+				method: 'GET',
+				url: `/api/media/${testFilename}`,
+				headers: { cookie: `session_id=${outsiderSess}` }
+			})
+			handleHttpRequest(forbiddenMedia.req, forbiddenMedia.res)
+			const forbiddenMediaOut = await forbiddenMedia.done
+			assert.equal(forbiddenMediaOut.statusCode, 403)
+
+			// Authorized team member -> 200
+			const allowedMedia = makeReqRes({
+				method: 'GET',
+				url: `/api/media/${testFilename}`,
+				headers: { cookie: `session_id=${testSessionId}` }
+			})
+			handleHttpRequest(allowedMedia.req, allowedMedia.res)
+			const allowedMediaOut = await allowedMedia.done
+			assert.equal(allowedMediaOut.statusCode, 200)
+			assert.equal(allowedMediaOut.headers['Content-Type'], 'image/png')
+		} finally {
+			try { fs.unlinkSync(testFilePath) } catch (e) {}
+		}
+
+		// Verify staff member (without mcp:write) is blocked from /api/agents/:agentId/mcp-servers/oauth/start
+		const staffId = 'staff_oauth_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Staff No MCP')`).run(staffId)
+		db.prepare(`INSERT INTO agent_team (agent_id, user_id, role) VALUES (?, ?, 'staff')`).run(agent.id, staffId)
+		await assert.rejects(
+			async () => dispatchApiRequest({
+				method: 'GET',
+				url: `/api/agents/${agent.id}/mcp-servers/oauth/start?url=https://example.com/mcp`,
+				userId: staffId,
+				session: { user_id: staffId }
+			}),
+			{ status: 403 }
+		)
 	})
 })
+

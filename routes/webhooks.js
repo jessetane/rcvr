@@ -154,14 +154,22 @@ export function registerWebhookRoutes () {
 			'Content-Length': stat.size,
 			'Cache-Control': 'private, max-age=86400'
 		})
-		const stream = fs.createReadStream(filePath)
-		stream.on('error', err => {
-			if (!res.headersSent) {
-				res.writeHead(500, { 'Content-Type': 'application/json' })
-				res.end(JSON.stringify({ error: 'failed to stream media' }))
-			}
+		await new Promise((resolve, reject) => {
+			const stream = fs.createReadStream(filePath)
+			stream.on('error', err => {
+				if (!res.headersSent) {
+					res.writeHead(500, { 'Content-Type': 'application/json' })
+					res.end(JSON.stringify({ error: 'failed to stream media' }))
+				}
+				resolve()
+			})
+			stream.on('end', () => {
+				if (!res.writableEnded) res.end()
+				resolve()
+			})
+			stream.pipe(res)
 		})
-		stream.pipe(res)
+		return null
 	}, { capability: 'user', spec: false })
 	addRoute('POST', '/api/agents/:agentId/mcp', async ({ req, res, params }) => {
 		return handleMcp(req, res, params.agentId)
