@@ -1100,136 +1100,24 @@ const routes = [
 	}
 ]
 
-const compiledRoutes = routes.map(route => {
-	const paramNames = []
-	const pattern = route.path.replace(/:([a-zA-Z0-9_]+)/g, (_, name) => {
-		paramNames.push(name)
-		return '([^/]+)'
-	})
-	const regex = new RegExp(`^${pattern}$`)
-	return {
-		...route,
-		regex,
-		paramNames
-	}
-})
+import { addRoute, matchRoute, dispatchApiRequest as routerDispatch, getApiSpec as routerGetApiSpec } from './router.js'
+import { registerWebhookRoutes } from './routes/webhooks.js'
 
-async function dispatchApiRequest ({ method = 'GET', url = '', body = {}, session = null, userId = null, headers = {}, req = null, res = null }) {
-	const parsedUrl = new URL(url.startsWith('/') ? url : `/${url}`, 'http://localhost')
-	const pathname = parsedUrl.pathname
-	const query = Object.fromEntries(parsedUrl.searchParams.entries())
-	const effectiveUserId = userId || session?.user_id || null
-	const normMethod = (method || 'GET').toUpperCase()
-	for (const route of compiledRoutes) {
-		if (route.method !== normMethod) continue
-		const match = route.regex.exec(pathname)
-		if (!match) continue
-		const params = {}
-		route.paramNames.forEach((name, idx) => {
-			params[name] = decodeURIComponent(match[idx + 1])
-		})
-		const agentId = params.agentId || null
-		checkCapability({
-			userId: effectiveUserId,
-			agentId,
-			capability: route.capability,
-			targetUserId: params.userId,
-			session
-		})
-		return await route.handler({
-			params,
-			query,
-			body,
-			session,
-			userId: effectiveUserId,
-			headers,
-			req,
-			res
-		})
-	}
-	const err = new Error(`Endpoint not found: ${normMethod} ${pathname}`)
-	err.status = 404
-	throw err
+for (const r of routes) {
+	addRoute(r.method, r.path, r.handler, {
+		capability: r.capability,
+		summary: r.summary,
+		description: r.description,
+		parameters: r.parameters,
+		spec: r.spec
+	})
+}
+registerWebhookRoutes()
+
+async function dispatchApiRequest (opts) {
+	return routerDispatch(opts)
 }
 
 function getApiSpec () {
-	const paths = {}
-	for (const route of routes) {
-		if (route.spec === false) continue
-		const openApiPath = route.path.replace(/:([a-zA-Z0-9_]+)/g, '{$1}')
-		if (!paths[openApiPath]) {
-			paths[openApiPath] = {}
-		}
-		const pathParams = (route.path.match(/:([a-zA-Z0-9_]+)/g) || []).map(p => ({
-			name: p.slice(1),
-			in: 'path',
-			required: true,
-			schema: { type: 'string' }
-		}))
-		const queryParams = Object.entries(route.parameters?.query || {}).map(([name, schema]) => ({
-			name,
-			in: 'query',
-			required: schema.required || false,
-			schema
-		}))
-		const op = {
-			summary: route.summary || '',
-			description: route.description || '',
-			'x-required-capability': route.capability,
-			security: route.capability === 'public' ? [] : [{ SessionCookie: [] }, { BearerAuth: [] }],
-			parameters: [...pathParams, ...queryParams]
-		}
-		if (route.parameters?.body) {
-			op.requestBody = {
-				required: true,
-				content: {
-					'application/json': {
-						schema: route.parameters.body
-					}
-				}
-			}
-		}
-		op.responses = {
-			200: { description: 'Successful response' },
-			400: { description: 'Bad Request / Validation error' },
-			401: { description: 'Unauthorized' },
-			403: { description: 'Forbidden' },
-			404: { description: 'Not Found' }
-		}
-		paths[openApiPath][route.method.toLowerCase()] = op
-	}
-	const appName = getAppName()
-	return {
-		openapi: '3.0.0',
-		info: {
-			title: `${appName} API`,
-			version,
-			description: getAppDescription()
-		},
-		paths,
-		components: {
-			securitySchemes: {
-				SessionCookie: {
-					type: 'apiKey',
-					in: 'cookie',
-					name: 'session_id'
-				},
-				BearerAuth: {
-					type: 'http',
-					scheme: 'bearer'
-				},
-				OAuth2: {
-					type: 'oauth2',
-					description: 'OAuth 2.0 PKCE flow',
-					flows: {
-						authorizationCode: {
-							authorizationUrl: '/oauth/authorize',
-							tokenUrl: '/oauth/token',
-							scopes: {}
-						}
-					}
-				}
-			}
-		}
-	}
+	return routerGetApiSpec()
 }

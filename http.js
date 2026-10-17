@@ -2,15 +2,11 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import ecstatic from 'ecstatic'
-import * as auth from './api/auth.js'
 import * as sessions from './api/sessions.js'
 import * as rest from './rest.js'
 import * as agents from './agents.js'
-import * as sms from './sms.js'
-import * as voice from './voice.js'
-import * as interactions from './interactions.js'
-import * as billing from './billing.js'
 import { dispatchMcp } from './mcp.js'
+import { matchRoute } from './router.js'
 import {
 	escapeHtml,
 	parseCookies,
@@ -32,7 +28,6 @@ export {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const MEDIA_DIR = path.join(__dirname, 'data', 'media')
 const indexTemplate = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
 
 const statics = ecstatic('public', {
@@ -220,218 +215,10 @@ async function handleHttpRequest (req, res) {
 		}
 	})
 
-
-	// POST /webhook/voice/incoming — Twilio inbound voice call gate & router
-	if (req.method === 'POST' && pathname === '/webhook/voice/incoming') {
-		if (!process.env.NODE_TEST_CONTEXT) {
-			console.log('[Webhook] Received POST /webhook/voice/incoming')
-		}
-		const rawBody = await readBody(req)
-		const bodyStr = rawBody.toString()
-		let payload = {}
-		try {
-			if (req.headers['content-type']?.includes('application/json')) {
-				payload = JSON.parse(bodyStr)
-			} else {
-				const params = new URLSearchParams(bodyStr)
-				for (const [k, v] of params.entries()) {
-					payload[k] = v
-				}
-			}
-		} catch (err) {
-			console.error('[Voice Inbound] Failed to parse webhook body:', err)
-			res.writeHead(400, { 'Content-Type': 'text/xml' })
-			return res.end('<Response><Say>Invalid request.</Say><Hangup/></Response>')
-		}
-		const twiml = await voice.handleIncomingVoiceCall(payload)
-		res.writeHead(200, { 'Content-Type': 'text/xml' })
-		return res.end(twiml)
-	}
-
-	// POST /webhook/voice/:provider — generic voice webhook
-	const matchVoiceWebhook = pathname.match(/^\/webhook\/voice\/([^\/]+)$/)
-	if (req.method === 'POST' && matchVoiceWebhook) {
-		const providerName = matchVoiceWebhook[1] || 'elevenlabs'
-		if (!process.env.NODE_TEST_CONTEXT) {
-			console.log(`[Webhook] Received POST /webhook/voice/${providerName}`)
-		}
-		const provider = voice.getProvider(providerName)
-		const rawBody = await readBody(req)
-		const signature = req.headers['elevenlabs-signature'] ||
-			req.headers['x-elevenlabs-signature'] ||
-			req.headers['x-retell-signature'] || ''
-		if (!provider.verifySignature(rawBody, signature)) {
-			return send(res, 401, { error: 'invalid signature' })
-		}
-		const payload = JSON.parse(rawBody.toString() || '{}')
-		send(res, 200, { ok: true })
-		const normalized = provider.normalizePayload(payload)
-		interactions.handlePostInteraction(normalized).catch(err => console.error('post-interaction error:', err))
-		return
-	}
-
-	// POST /webhook/sms — inbound Twilio SMS webhook
-	if (req.method === 'POST' && pathname === '/webhook/sms') {
-		if (!process.env.NODE_TEST_CONTEXT) {
-			console.log('[Webhook] Received POST /webhook/sms')
-		}
-		const rawBody = await readBody(req)
-		const bodyStr = rawBody.toString()
-		let payload = {}
-		try {
-			if (req.headers['content-type']?.includes('application/json')) {
-				payload = JSON.parse(bodyStr)
-			} else {
-				const params = new URLSearchParams(bodyStr)
-				for (const [k, v] of params.entries()) {
-					payload[k] = v
-				}
-			}
-		} catch (err) {
-			console.error('[SMS] Failed to parse webhook body:', err)
-			res.writeHead(400, { 'Content-Type': 'text/xml' })
-			return res.end('<Response></Response>')
-		}
-		sms.handleInboundSms(payload).catch(err => console.error('[SMS] Handler error:', err))
-		res.writeHead(200, { 'Content-Type': 'text/xml' })
-		return res.end('<Response></Response>')
-	}
-
-	// POST /webhook/billing — Billing & subscription lifecycle webhook
-	if (req.method === 'POST' && pathname === '/webhook/billing') {
-		if (!process.env.NODE_TEST_CONTEXT) {
-			console.log('[Webhook] Received POST /webhook/billing')
-		}
-		const rawBody = await readBody(req)
-		const signature = req.headers['stripe-signature'] || ''
-		if (!billing.verifyBillingSignature(rawBody, signature)) {
-			return send(res, 401, { error: 'invalid signature' })
-		}
-		let event = null
-		try {
-			event = JSON.parse(rawBody.toString('utf8'))
-		} catch (err) {
-			return send(res, 400, { error: 'invalid JSON' })
-		}
-		try {
-			const result = await billing.handleBillingWebhook(event)
-			return send(res, 200, result)
-		} catch (err) {
-			console.error('[Billing Webhook] Error handling event:', err)
-			return send(res, err.status || 500, { error: err.message })
-		}
-	}
-
-	// GET /api/media/:filename — authenticated media endpoint
-	const matchMedia = pathname.match(/^\/api\/media\/([^\/]+)$/)
-	if (req.method === 'GET' && matchMedia) {
-		const session = await requireSession(req, res)
-		if (!session) return
-		const filename = path.basename(matchMedia[1])
-		const filePath = path.join(MEDIA_DIR, filename)
-		const stat = fs.statSync(filePath, { throwIfNoEntry: false })
-		if (!stat || !stat.isFile()) {
-			return send(res, 404, { error: 'not found' })
-		}
-		const ext = path.extname(filename).toLowerCase()
-		const mimeTypes = {
-			'.jpg': 'image/jpeg',
-			'.jpeg': 'image/jpeg',
-			'.png': 'image/png',
-			'.gif': 'image/gif',
-			'.webp': 'image/webp',
-			'.svg': 'image/svg+xml',
-			'.heic': 'image/heic'
-		}
-		const contentType = mimeTypes[ext] || 'application/octet-stream'
-		res.writeHead(200, {
-			'Content-Type': contentType,
-			'Content-Length': stat.size,
-			'Cache-Control': 'private, max-age=86400'
-		})
-		const stream = fs.createReadStream(filePath)
-		stream.on('error', err => {
-			if (!res.headersSent) {
-				send(res, 500, { error: 'failed to stream media' })
-			}
-		})
-		stream.pipe(res)
-		return
-	}
-
-	// POST /api/agents/:id/mcp — Built-in JSON-RPC MCP server endpoint
-	const matchAgentMcp = pathname.match(/^\/api\/agents\/([^\/]+)\/mcp$/)
-	if (req.method === 'POST' && matchAgentMcp) {
-		const agentId = matchAgentMcp[1]
-		return handleMcp(req, res, agentId)
-	}
-
-	// POST /api/agents/:id/initiation — Pre-call / conversation initiation webhook
-	const matchAgentInitiation = pathname.match(/^\/api\/agents\/([^\/]+)\/initiation$/)
-	if (req.method === 'POST' && matchAgentInitiation) {
-		const agentId = matchAgentInitiation[1]
-		const rawBody = await readBody(req)
-		let payload = {}
-		try {
-			payload = JSON.parse(rawBody.toString() || '{}')
-		} catch (e) {}
-		const result = await voice.handleAgentInitiation(agentId, {
-			headers: req.headers,
-			rawBody,
-			payload
-		})
-		if (result.error) {
-			return send(res, result.status || 400, { error: result.error })
-		}
-		return send(res, result.status || 200, result.data)
-	}
-
-	// Universal REST & Protocol API dispatcher
-	if (pathname.startsWith('/api/') || pathname.startsWith('/.well-known/') || pathname === '/oauth/token' || pathname === '/oauth/revoke' || (req.method === 'POST' && pathname === '/oauth/authorize/consent') || (req.method === 'GET' && pathname === '/oauth/authorize' && req.headers.accept?.includes('application/json'))) {
-		const session = await getSession(req)
-		let body = {}
-		if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'DELETE') {
-			const raw = (await readBody(req)).toString('utf8').trim()
-			if (raw) {
-				if (req.headers['content-type']?.includes('application/json')) {
-					try {
-						body = JSON.parse(raw)
-					} catch (err) {
-						return send(res, 400, { error: 'invalid JSON' })
-					}
-				} else {
-					body = Object.fromEntries(new URLSearchParams(raw).entries())
-				}
-			}
-		}
-		try {
-			const result = await rest.dispatchApiRequest({
-				method: req.method,
-				url: req.url,
-				body,
-				session,
-				userId: session?.user_id,
-				headers: req.headers,
-				req,
-				res
-			})
-			if (res.writableEnded) return
-			if (pathname.startsWith('/.well-known/')) {
-				res.writeHead(200, {
-					'Content-Type': 'application/json; charset=utf-8',
-					'Access-Control-Allow-Origin': '*'
-				})
-				return res.end(JSON.stringify(result, null, '\t'))
-			}
-			return send(res, 200, result)
-		} catch (err) {
-			if (!process.env.NODE_TEST_CONTEXT) {
-				console.error(err)
-			}
-			const status = (typeof err.status === 'number' && err.status >= 400 && err.status < 600) ? err.status : ((typeof err.code === 'number' && err.code >= 400 && err.code < 600) ? err.code : 400)
-			return send(res, status, { error: err.code || 'invalid_request', error_description: err.message })
-		}
-	}
+	// Security Headers
+	res.setHeader('X-Content-Type-Options', 'nosniff')
+	res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+	res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
 
 	// OPTIONS / and OPTIONS /mcp — CORS preflight for MCP endpoints
 	if (req.method === 'OPTIONS' && (pathname === '/' || pathname === '/mcp')) {
@@ -450,7 +237,66 @@ async function handleHttpRequest (req, res) {
 		return handleMcp(req, res)
 	}
 
-	// statics
+	// Try Registered Routes (API, OAuth, Webhooks, Media, Initiation)
+	const matched = matchRoute(req.method, pathname)
+	if (matched) {
+		const session = await getSession(req)
+		let body = {}
+		if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+			const raw = await readBody(req)
+			req.rawBody = raw
+			const str = raw.toString('utf8').trim()
+			if (str) {
+				if (req.headers['content-type']?.includes('application/json')) {
+					try {
+						body = JSON.parse(str)
+					} catch (err) {
+						return send(res, 400, { error: 'invalid JSON' })
+					}
+				} else {
+					try {
+						body = Object.fromEntries(new URLSearchParams(str).entries())
+					} catch {
+						body = str
+					}
+				}
+			}
+		}
+		try {
+			const result = await rest.dispatchApiRequest({
+				method: req.method,
+				url: req.url,
+				body,
+				session,
+				userId: session?.user_id || null,
+				headers: req.headers,
+				req,
+				res
+			})
+			if (res.writableEnded) return
+			if (result && typeof result === 'object' && result.redirect) {
+				res.writeHead(302, { Location: result.redirect })
+				return res.end()
+			}
+			if (pathname.startsWith('/.well-known/')) {
+				res.writeHead(200, {
+					'Content-Type': 'application/json; charset=utf-8',
+					'Access-Control-Allow-Origin': '*'
+				})
+				return res.end(JSON.stringify(result, null, '\t'))
+			}
+			return send(res, 200, result ?? { ok: true })
+		} catch (err) {
+			if (res.writableEnded) return
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.error(err)
+			}
+			const status = (typeof err.status === 'number' && err.status >= 400 && err.status < 600) ? err.status : ((typeof err.code === 'number' && err.code >= 400 && err.code < 600) ? err.code : 400)
+			return send(res, status, { error: err.code || 'invalid_request', error_description: err.message, message: err.message })
+		}
+	}
+
+	// statics & SPA fallback
 	if (req.method === 'GET' || req.method === 'HEAD') {
 		const base = getBaseUrl(req)
 		res.setHeader('Link', `<${base}/.well-known/oauth-protected-resource>; rel="oauth-protected-resource", <${base}/mcp>; rel="mcp-server"`)
