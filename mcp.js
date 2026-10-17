@@ -1,7 +1,7 @@
 import RpcEngine from 'rpc-engine'
 import { getAppName } from './util.js'
 import { dispatchApiRequest, getApiSpec } from './router.js'
-import * as apiInteractions from './api/interactions.js'
+import * as interactions from './interactions.js'
 
 export {
 	fetchMcpTools,
@@ -55,7 +55,7 @@ const interactionTools = [
 			},
 			required: ['message']
 		},
-		handler: (args, context) => apiInteractions.sendSms(args, context)
+		handler: (args, context) => interactions.sendCallerSms(args, context)
 	},
 	{
 		name: 'list_sms',
@@ -65,7 +65,7 @@ const interactionTools = [
 			type: 'object',
 			properties: {}
 		},
-		handler: (args, context) => apiInteractions.listSms(args, context)
+		handler: (args, context) => interactions.listCallerSms(args, context)
 	},
 	{
 		name: 'search_interactions',
@@ -84,7 +84,7 @@ const interactionTools = [
 				}
 			}
 		},
-		handler: (args, context) => apiInteractions.searchInteractions(args, context)
+		handler: (args, context) => interactions.searchCallerInteractions(args, context)
 	},
 	{
 		name: 'get_interaction',
@@ -100,7 +100,7 @@ const interactionTools = [
 			},
 			required: ['id']
 		},
-		handler: (args, context) => apiInteractions.getInteraction(args, context)
+		handler: (args, context) => interactions.getCallerInteraction(args, context)
 	}
 ]
 

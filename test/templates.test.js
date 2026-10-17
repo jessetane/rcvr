@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import db from '../db.js'
 import * as templates from '../api/templates.js'
-import * as agents from '../api/agents.js'
+import * as agents from '../agents.js'
 import * as voice from '../voice.js'
 import { dispatchApiRequest } from '../router.js'
 

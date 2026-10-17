@@ -5,6 +5,7 @@ import { normalizePhone, isTestPhone } from './phone.js'
 import { getProvider } from './voice.js'
 import { notifyChange } from './events.js'
 import { recordBillableUsage } from './agents.js'
+import * as sms from './sms.js'
 
 export {
 	list,
@@ -25,7 +26,12 @@ export {
 	compileTranscript,
 	getActiveVoiceInteraction,
 	reconcilePendingSummaries,
-	isLatest
+	isLatest,
+	resolveCallerPhone,
+	sendCallerSms,
+	listCallerSms,
+	searchCallerInteractions,
+	getCallerInteraction
 }
 
 function list (agentId, { limit = 100, offset = 0 } = {}) {
@@ -718,3 +724,66 @@ async function reconcilePendingSummaries () {
 	}
 	return count
 }
+
+function resolveCallerPhone (contextPhone) {
+	if (!contextPhone || typeof contextPhone !== 'string' || contextPhone.includes('{{')) return null
+	try {
+		return normalizePhone(contextPhone.trim())
+	} catch (e) {
+		return null
+	}
+}
+
+const noCallerError = { error: 'Caller phone number is unavailable (blocked or unknown caller ID), so this tool cannot be used on this call.' }
+
+async function sendCallerSms (args = {}, context = {}) {
+	const phone = resolveCallerPhone(args.callerPhone || context.callerPhone)
+	if (!phone) return noCallerError
+	const agentId = args.agentId || context.agentId
+	const result = await sms.sendSms(agentId, phone, args.message)
+	if (!result.error) {
+		const activeVoice = await getActiveVoiceInteraction(agentId, phone)
+		if (activeVoice) {
+			const parsed = parseDate(activeVoice.created_at)
+			const startTime = parsed && !isNaN(parsed.getTime()) ? parsed.getTime() : Date.now()
+			const timeOffset = Math.max(0, Math.round((Date.now() - startTime) / 1000))
+			insertMessage({
+				interaction_id: activeVoice.id,
+				channel: 'sms',
+				role: 'agent',
+				type: 'text',
+				content: result.message || args.message,
+				time_offset_seconds: timeOffset
+			})
+			db.prepare(`UPDATE interactions SET updated_at = datetime('now') WHERE id = ?`).run(activeVoice.id)
+			notifyChange({ agentId, interactionId: activeVoice.id })
+		}
+	}
+	return result
+}
+
+async function listCallerSms (args = {}, context = {}) {
+	const phone = resolveCallerPhone(args.callerPhone || context.callerPhone)
+	if (!phone) return noCallerError
+	const agentId = args.agentId || context.agentId
+	return await listActiveSms(agentId, phone)
+}
+
+async function searchCallerInteractions (args = {}, context = {}) {
+	const phone = resolveCallerPhone(args.callerPhone || context.callerPhone)
+	if (!phone) return noCallerError
+	const agentId = args.agentId || context.agentId
+	return searchInteractions(agentId, phone, {
+		query: args.query,
+		limit: args.limit,
+		...(context.interactionId ? { excludeId: context.interactionId } : {})
+	})
+}
+
+async function getCallerInteraction (args = {}, context = {}) {
+	const phone = resolveCallerPhone(args.callerPhone || context.callerPhone)
+	if (!phone) return noCallerError
+	const agentId = args.agentId || context.agentId
+	return getInteractionForCaller(agentId, phone, args.id)
+}
+

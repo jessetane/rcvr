@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { addMember } from '../api/agents.js'
+import { addMember } from '../agents.js'
 
 const [agentId, rawIdentifier, role = 'staff'] = process.argv.slice(2)
 if (!agentId || !rawIdentifier) {

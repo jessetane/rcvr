@@ -1,16 +1,9 @@
 import { addRoute } from '../router.js'
 import * as templates from '../api/templates.js'
-import * as agents from '../api/agents.js'
+import * as agents from '../agents.js'
 import * as notes from '../api/notes.js'
 import * as billing from '../billing.js'
 import { searchAvailableNumbers } from '../phone.js'
-import {
-	getUsage,
-	listMcpServers,
-	addMcpServer,
-	removeMcpServer,
-	syncVoiceTools
-} from '../agents.js'
 import { fetchMcpTools } from '../mcp.js'
 import { discoverOAuth } from '../oauth.js'
 import { getBaseUrl } from '../util.js'
@@ -160,7 +153,7 @@ export function registerAgentRoutes () {
 		}
 	})
 	addRoute('GET', '/api/agents/:agentId/usage', async ({ params }) => {
-		const usage = await getUsage(params.agentId)
+		const usage = await agents.getUsage(params.agentId)
 		if (!usage) {
 			const err = new Error('agent not found')
 			err.status = 404
@@ -272,7 +265,7 @@ export function registerAgentRoutes () {
 		description: 'Updates or replaces note content and expiration.'
 	})
 	addRoute('GET', '/api/agents/:agentId/mcp-servers', async ({ params }) => {
-		const servers = listMcpServers(params.agentId)
+		const servers = agents.listMcpServers(params.agentId)
 		return servers.map(({ token, ...server }) => ({
 			...server,
 			has_token: !!token
@@ -312,8 +305,8 @@ export function registerAgentRoutes () {
 			throw err
 		}
 		await fetchMcpTools(mcpUrl, token)
-		const serverEntry = addMcpServer(params.agentId, { url: mcpUrl, token, name })
-		await syncVoiceTools(params.agentId)
+		const serverEntry = agents.addMcpServer(params.agentId, { url: mcpUrl, token, name })
+		await agents.syncVoiceTools(params.agentId)
 		return { ok: true, server: serverEntry }
 	}, {
 		capability: 'mcp:write',
@@ -332,8 +325,8 @@ export function registerAgentRoutes () {
 		}
 	})
 	addRoute('DELETE', '/api/agents/:agentId/mcp-servers/:serverId', async ({ params }) => {
-		removeMcpServer(params.agentId, params.serverId)
-		await syncVoiceTools(params.agentId)
+		agents.removeMcpServer(params.agentId, params.serverId)
+		await agents.syncVoiceTools(params.agentId)
 		return { ok: true }
 	}, {
 		capability: 'mcp:write',

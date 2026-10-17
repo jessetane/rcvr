@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'crypto'
 import db from '../db.js'
-import * as agents from '../api/agents.js'
+import * as agents from '../agents.js'
 import { activateAgent } from '../agents.js'
 import * as billing from '../billing.js'
 

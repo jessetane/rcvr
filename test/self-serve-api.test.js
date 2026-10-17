@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import db from '../db.js'
-import * as agents from '../api/agents.js'
+import * as agents from '../agents.js'
 import { activateAgent, provisionAgentPhone, getAgentMcpToken } from '../agents.js'
 import * as sessions from '../api/sessions.js'
 import { dispatchApiRequest, getApiSpec } from '../router.js'
