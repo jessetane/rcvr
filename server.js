@@ -68,9 +68,13 @@ if (process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
 	process.on('unhandledRejection', reason => {
 		console.error('[unhandledRejection]', reason)
 	})
-
+	let shuttingDown = false
 	function shutdown () {
+		if (shuttingDown) return
+		shuttingDown = true
+		setTimeout(() => process.exit(0), 5000).unref()
 		wsServer.close()
+		server.closeIdleConnections?.()
 		server.close(() => {
 			try {
 				db.close()
@@ -81,4 +85,5 @@ if (process.env.NODE_ENV !== 'test' && !process.env.NODE_TEST_CONTEXT) {
 	process.on('SIGTERM', shutdown)
 	process.on('SIGINT', shutdown)
 }
+
 export { server, wsServer }
