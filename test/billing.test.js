@@ -240,4 +240,115 @@ test('Billing Products, Checkout & Webhooks Test Suite', async (t) => {
 		const diffHours = (periodEnd - Date.now()) / (1000 * 60 * 60)
 		assert.ok(diffHours > 70 && diffHours <= 73, `Expected ~72h grace period, got ${diffHours}`)
 	})
+
+	await t.test('1:1 user customer reuse across multiple agents, portal owner gating, and billing takeover handoff', async () => {
+		const userA = 'user_payer_a_' + crypto.randomBytes(4).toString('hex')
+		const userB = 'user_payer_b_' + crypto.randomBytes(4).toString('hex')
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Alice Payer')`).run(userA)
+		db.prepare(`INSERT INTO user_identities (user_id, provider, identifier, is_contact, is_profile) VALUES (?, 'email', 'alice@example.com', 1, 1)`).run(userA)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Bob CoAdmin')`).run(userB)
+		db.prepare(`INSERT INTO user_identities (user_id, provider, identifier, is_contact, is_profile) VALUES (?, 'email', 'bob@example.com', 1, 1)`).run(userB)
+
+		const agent1 = await agents.create({ name: 'Alice Agent 1' }, userA)
+		const agent2 = await agents.create({ name: 'Alice Agent 2' }, userA)
+		agents.addMember(agent2.id, { identifier: 'bob@example.com', role: 'admin' }, userA)
+
+		// Alice creates checkout sessions for both agents -> reuses exact same user stripe_customer_id
+		const session1 = await billing.createCheckoutSession(agent1.id, {
+			plan: 'starter',
+			phoneNumber: '+15551000001',
+			userId: userA
+		})
+		const session2 = await billing.createCheckoutSession(agent2.id, {
+			plan: 'pro',
+			phoneNumber: '+15551000002',
+			userId: userA
+		})
+		assert.ok(session1.customer)
+		assert.equal(session1.customer, `cus_user_${userA}`)
+		assert.equal(session1.customer, session2.customer)
+
+		// Activate agent2 via webhook under Alice's customer and subscription sub_alice_2
+		await billing.handleBillingWebhook({
+			id: 'evt_alice_checkout_2',
+			type: 'checkout.session.completed',
+			data: {
+				object: {
+					id: session2.id,
+					customer: session2.customer,
+					subscription: 'sub_alice_2',
+					metadata: session2.metadata
+				}
+			}
+		})
+
+		// Alice is recognized as billing owner; Bob is not
+		const usageForAlice = await agents.getUsage(agent2.id, userA)
+		assert.equal(usageForAlice.is_billing_owner, true)
+		assert.equal(usageForAlice.billing_user_id, userA)
+		assert.equal(usageForAlice.billing_email, 'alice@example.com')
+
+		const usageForBob = await agents.getUsage(agent2.id, userB)
+		assert.equal(usageForBob.is_billing_owner, false)
+		assert.equal(usageForBob.billing_user_id, userA)
+		assert.equal(usageForBob.billing_email, 'alice@example.com')
+
+		// Alice can open the billing portal; Bob gets 403 Forbidden
+		const alicePortal = await billing.createPortalSession(agent2.id, { userId: userA })
+		assert.ok(alicePortal.url)
+		await assert.rejects(
+			async () => billing.createPortalSession(agent2.id, { userId: userB }),
+			{ status: 403 }
+		)
+
+		// Bob takes over billing for agent2 -> creates checkout session with Bob's customer and replaces Alice's subscription on completion
+		const bobTakeoverSession = await billing.createCheckoutSession(agent2.id, {
+			plan: 'pro',
+			phoneNumber: '+15551000002',
+			userId: userB
+		})
+		assert.equal(bobTakeoverSession.customer, `cus_user_${userB}`)
+		const takeoverRes = await billing.handleBillingWebhook({
+			id: 'evt_bob_takeover_2',
+			type: 'checkout.session.completed',
+			data: {
+				object: {
+					id: bobTakeoverSession.id,
+					customer: bobTakeoverSession.customer,
+					subscription: 'sub_bob_2',
+					metadata: bobTakeoverSession.metadata
+				}
+			}
+		})
+		assert.equal(takeoverRes.ok, true)
+		assert.equal(takeoverRes.replacedSubscriptionId, 'sub_alice_2')
+
+		const updatedAgent2 = agents.get(agent2.id)
+		assert.equal(updatedAgent2.stripe_customer_id, `cus_user_${userB}`)
+		assert.equal(updatedAgent2.stripe_subscription_id, 'sub_bob_2')
+
+		// Subsequent customer.subscription.deleted webhook for Alice's superseded subscription is ignored
+		const staleDelRes = await billing.handleBillingWebhook({
+			id: 'evt_alice_sub_deleted_stale',
+			type: 'customer.subscription.deleted',
+			data: {
+				object: {
+					id: 'sub_alice_2',
+					customer: `cus_user_${userA}`,
+					metadata: { agent_id: agent2.id }
+				}
+			}
+		})
+		assert.equal(staleDelRes.ignored, true)
+		assert.equal(staleDelRes.reason, 'superseded_subscription')
+		assert.equal(agents.get(agent2.id).status, 'active')
+
+		// Now Bob can open the billing portal and Alice cannot
+		const bobPortal = await billing.createPortalSession(agent2.id, { userId: userB })
+		assert.ok(bobPortal.url)
+		await assert.rejects(
+			async () => billing.createPortalSession(agent2.id, { userId: userA }),
+			{ status: 403 }
+		)
+	})
 })

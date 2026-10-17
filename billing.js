@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import db from './db.js'
-import { normalizePhone } from './phone.js'
+import { normalizePhone, sendSms } from './phone.js'
 import { sendMail } from './email.js'
 import { request, escapeHtml, getAppName, safeReturnTo } from './util.js'
 import { notifyChange } from './events.js'
@@ -73,6 +73,8 @@ export {
 	getCatalog,
 	getPlanConfig,
 	clearCatalogCache,
+	ensureUserCustomer,
+	getBillingAccountInfo,
 	createCheckoutSession,
 	createPortalSession,
 	reportMeterEvent,
@@ -219,6 +221,99 @@ async function getPlanConfig (planId = 'starter') {
 	return catalog.find(p => p.id === normalized) || null
 }
 
+async function ensureUserCustomer (userId) {
+	if (!userId) return null
+	const user = db.prepare('SELECT id, display_name, stripe_customer_id FROM users WHERE id = ?').get(userId)
+	if (!user) return null
+	if (user.stripe_customer_id) {
+		return user.stripe_customer_id
+	}
+	const email = db.prepare(`
+		SELECT identifier FROM user_identities
+		WHERE user_id = ? AND provider = 'email'
+		ORDER BY is_profile DESC, is_contact DESC, created_at ASC
+		LIMIT 1
+	`).get(userId)?.identifier || null
+	const phone = db.prepare(`
+		SELECT identifier FROM user_identities
+		WHERE user_id = ? AND provider = 'phone'
+		ORDER BY is_profile DESC, is_contact DESC, created_at ASC
+		LIMIT 1
+	`).get(userId)?.identifier || null
+	if (isMockMode()) {
+		const mockCustomerId = `cus_user_${user.id}`
+		db.prepare('UPDATE users SET stripe_customer_id = ? WHERE id = ?').run(mockCustomerId, user.id)
+		return mockCustomerId
+	}
+	const customerParams = {
+		metadata: {
+			user_id: user.id
+		}
+	}
+	if (user.display_name) customerParams.name = user.display_name
+	if (email) customerParams.email = email
+	if (phone) customerParams.phone = phone
+	const created = await stripeRequest('/customers', {
+		method: 'POST',
+		params: customerParams,
+		idempotencyKey: `create_customer_user_${user.id}`
+	})
+	if (created?.id) {
+		db.prepare('UPDATE users SET stripe_customer_id = ? WHERE id = ?').run(created.id, user.id)
+		return created.id
+	}
+	return null
+}
+
+async function getBillingAccountInfo (agentOrId, requestingUserId = null) {
+	const agent = typeof agentOrId === 'object' && agentOrId !== null
+		? agentOrId
+		: db.prepare('SELECT * FROM agents WHERE id = ?').get(agentOrId)
+	if (!agent || !agent.stripe_customer_id) {
+		return {
+			stripe_customer_id: null,
+			billing_user_id: null,
+			billing_name: null,
+			billing_email: null,
+			is_billing_owner: false
+		}
+	}
+	const ownerUser = db.prepare(`
+		SELECT u.id, u.display_name,
+			(SELECT identifier FROM user_identities WHERE user_id = u.id AND provider = 'email' ORDER BY is_profile DESC, is_contact DESC, created_at ASC LIMIT 1) as email,
+			(SELECT identifier FROM user_identities WHERE user_id = u.id AND provider = 'phone' ORDER BY is_profile DESC, is_contact DESC, created_at ASC LIMIT 1) as phone
+		FROM users u
+		WHERE u.stripe_customer_id = ?
+		LIMIT 1
+	`).get(agent.stripe_customer_id)
+	let stripeEmail = null
+	let stripeName = null
+	if (!isMockMode() && (!ownerUser || (!ownerUser.display_name && !ownerUser.email && !ownerUser.phone))) {
+		try {
+			const cust = await stripeRequest(`/customers/${agent.stripe_customer_id}`)
+			if (cust && !cust.deleted) {
+				stripeEmail = cust.email || null
+				stripeName = cust.name || null
+			}
+		} catch (e) {}
+	}
+	const requestingUser = requestingUserId
+		? db.prepare('SELECT id, stripe_customer_id FROM users WHERE id = ?').get(requestingUserId)
+		: null
+	const isBillingOwner = Boolean(
+		(ownerUser && requestingUserId && ownerUser.id === requestingUserId) ||
+		(requestingUser?.stripe_customer_id && requestingUser.stripe_customer_id === agent.stripe_customer_id) ||
+		(!ownerUser && requestingUserId)
+	)
+	return {
+		stripe_customer_id: agent.stripe_customer_id,
+		billing_user_id: ownerUser?.id || null,
+		billing_name: stripeName || ownerUser?.display_name || null,
+		billing_email: stripeEmail || ownerUser?.email || ownerUser?.phone || null,
+		is_billing_owner: isBillingOwner
+	}
+}
+
 async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber = null, allowOverages = undefined, userId = null, returnPath = null, baseUrl = null } = {}) {
 	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
 	if (!agent) {
@@ -254,21 +349,28 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 		db.prepare(`UPDATE agents SET allow_overages = ?, updated_at = datetime('now') WHERE id = ?`).run(allowOverages ? 1 : 0, agent.id)
 	}
 	const effectiveBase = resolveAppBaseUrl(baseUrl)
-	const cleanReturn = safeReturnTo(returnPath) || `/agents/${agent.id}/settings`
+	const cleanReturn = safeReturnTo(returnPath) || `/agents/${agent.id}/plan`
 	const sep = cleanReturn.includes('?') ? '&' : '?'
 	const successUrl = `${effectiveBase}${cleanReturn}${sep}checkout=success&session_id={CHECKOUT_SESSION_ID}`
 	const cancelUrl = `${effectiveBase}${cleanReturn}${sep}checkout=cancel`
-	let customerEmail = null
+	let customerId = null
 	if (userId) {
-		customerEmail = db.prepare(`SELECT identifier FROM user_identities WHERE user_id = ? AND provider = 'email' LIMIT 1`).get(userId)?.identifier || null
+		customerId = await ensureUserCustomer(userId)
 	}
-	if (!customerEmail) {
+	if (!customerId && agent.stripe_customer_id) {
+		customerId = agent.stripe_customer_id
+	}
+	let customerEmail = null
+	if (!customerId) {
 		customerEmail = db.prepare(`SELECT email FROM agent_team WHERE agent_id = ? AND role = 'admin' AND email != '' LIMIT 1`).get(agent.id)?.email || null
 	}
 	const metadata = {
 		agent_id: agent.id,
 		plan: planConfig.id,
 		phone_number: targetPhone
+	}
+	if (userId) {
+		metadata.user_id = userId
 	}
 	if (allowOverages !== undefined) {
 		metadata.allow_overages = allowOverages ? '1' : '0'
@@ -278,6 +380,7 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 		return {
 			id: mockSessionId,
 			url: `${effectiveBase}${cleanReturn}${sep}checkout=success&session_id=${mockSessionId}`,
+			customer: customerId,
 			metadata,
 			plan: planConfig.id,
 			phone_number: targetPhone
@@ -294,8 +397,13 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 		throw err
 	}
 	const lineItems = [{ price: planConfig.base_price_id, quantity: 1 }]
-	if (planConfig.overage_price_id) {
-		lineItems.push({ price: planConfig.overage_price_id })
+	const subscriptionData = { metadata }
+	if (agent.status === 'active' && agent.period_end && agent.stripe_subscription_id && agent.plan === planConfig.id) {
+		const periodEndMs = new Date(agent.period_end.replace(' ', 'T') + 'Z').getTime()
+		const minTrialMs = Date.now() + 2 * 60 * 60 * 1000
+		if (!isNaN(periodEndMs) && periodEndMs > minTrialMs) {
+			subscriptionData.trial_end = Math.floor(periodEndMs / 1000)
+		}
 	}
 	const sessionParams = {
 		mode: 'subscription',
@@ -304,12 +412,10 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 		cancel_url: cancelUrl,
 		client_reference_id: agent.id,
 		metadata,
-		subscription_data: {
-			metadata
-		}
+		subscription_data: subscriptionData
 	}
-	if (agent.stripe_customer_id) {
-		sessionParams.customer = agent.stripe_customer_id
+	if (customerId) {
+		sessionParams.customer = customerId
 	} else if (customerEmail) {
 		sessionParams.customer_email = customerEmail
 	}
@@ -320,13 +426,14 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 	return {
 		id: session.id,
 		url: session.url,
+		customer: customerId || session.customer || null,
 		metadata,
 		plan: planConfig.id,
 		phone_number: targetPhone
 	}
 }
 
-async function createPortalSession (agentId, { returnPath = null, baseUrl = null } = {}) {
+async function createPortalSession (agentId, { userId = null, returnPath = null, baseUrl = null } = {}) {
 	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
 	if (!agent) {
 		const err = new Error('agent not found')
@@ -338,8 +445,16 @@ async function createPortalSession (agentId, { returnPath = null, baseUrl = null
 		err.status = 400
 		throw err
 	}
+	if (userId) {
+		const ownerUser = db.prepare('SELECT id FROM users WHERE stripe_customer_id = ? LIMIT 1').get(agent.stripe_customer_id)
+		if (ownerUser && ownerUser.id !== userId) {
+			const err = new Error('only the billing account owner can open the customer portal; use Take Over Billing to transfer billing to your account')
+			err.status = 403
+			throw err
+		}
+	}
 	const effectiveBase = resolveAppBaseUrl(baseUrl)
-	const cleanReturn = safeReturnTo(returnPath) || `/agents/${agent.id}/settings`
+	const cleanReturn = safeReturnTo(returnPath) || `/agents/${agent.id}/plan`
 	const returnUrl = `${effectiveBase}${cleanReturn}`
 	if (isMockMode()) {
 		return {
@@ -361,22 +476,14 @@ async function createPortalSession (agentId, { returnPath = null, baseUrl = null
 }
 
 async function reportMeterEvent (agentId, { interactionId = null, value = 1, timestamp = null } = {}) {
-	const agent = db.prepare('SELECT id, stripe_customer_id FROM agents WHERE id = ?').get(agentId)
+	const agent = db.prepare('SELECT id, name, plan, stripe_customer_id, stripe_subscription_id FROM agents WHERE id = ?').get(agentId)
 	if (!agent || !agent.stripe_customer_id) {
 		return { ok: false, skipped: true, reason: 'missing_stripe_customer_id' }
 	}
+	const planConfig = await getPlanConfig(agent.plan || 'starter')
+	const unitAmountCents = planConfig?.overage_price_cents || 125
+	const totalAmountCents = Math.round(unitAmountCents * Number(value || 1))
 	const identifier = interactionId ? `interaction_${interactionId}` : `evt_${agent.id}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`
-	const payload = {
-		event_name: METER_EVENT_NAME,
-		identifier,
-		payload: {
-			stripe_customer_id: agent.stripe_customer_id,
-			value: String(value)
-		}
-	}
-	if (timestamp) {
-		payload.timestamp = Math.floor(new Date(timestamp).getTime() / 1000)
-	}
 	if (isMockMode()) {
 		return {
 			ok: true,
@@ -384,18 +491,36 @@ async function reportMeterEvent (agentId, { interactionId = null, value = 1, tim
 			identifier,
 			event_name: METER_EVENT_NAME,
 			stripe_customer_id: agent.stripe_customer_id,
+			stripe_subscription_id: agent.stripe_subscription_id || null,
+			amount_cents: totalAmountCents,
 			value
 		}
 	}
-	const res = await stripeRequest('/billing/meter_events', {
+	const invoiceItemParams = {
+		customer: agent.stripe_customer_id,
+		amount: totalAmountCents,
+		currency: 'usd',
+		description: `Interaction overage (${agent.name})`,
+		metadata: {
+			agent_id: agent.id,
+			interaction_id: interactionId ? String(interactionId) : identifier,
+			value: String(value)
+		}
+	}
+	if (agent.stripe_subscription_id) {
+		invoiceItemParams.subscription = agent.stripe_subscription_id
+	}
+	const res = await stripeRequest('/invoiceitems', {
 		method: 'POST',
-		params: payload,
+		params: invoiceItemParams,
 		idempotencyKey: identifier
 	})
 	return {
 		ok: true,
-		identifier: res.identifier || identifier,
-		event_name: METER_EVENT_NAME
+		identifier: res.id || identifier,
+		event_name: METER_EVENT_NAME,
+		stripe_subscription_id: agent.stripe_subscription_id || null,
+		amount_cents: totalAmountCents
 	}
 }
 
@@ -458,40 +583,61 @@ function formatSqliteTimestamp (unixSeconds) {
 }
 
 function resolveAgentFromStripeObject (obj = {}) {
-	const metadataAgentId = obj.metadata?.agent_id || obj.subscription_details?.metadata?.agent_id || obj.client_reference_id || null
-	if (metadataAgentId) {
-		const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(metadataAgentId)
-		if (agent) return agent
-	}
 	const subId = typeof obj.subscription === 'string' ? obj.subscription : (obj.id?.startsWith('sub_') ? obj.id : null)
 	if (subId) {
 		const agent = db.prepare('SELECT * FROM agents WHERE stripe_subscription_id = ?').get(subId)
 		if (agent) return agent
 	}
-	const custId = typeof obj.customer === 'string' ? obj.customer : (obj.customer?.id || null)
-	if (custId) {
-		const agent = db.prepare('SELECT * FROM agents WHERE stripe_customer_id = ?').get(custId)
+	const metadataAgentId = obj.metadata?.agent_id || obj.subscription_details?.metadata?.agent_id || obj.client_reference_id || null
+	if (metadataAgentId) {
+		const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(metadataAgentId)
 		if (agent) return agent
+	}
+	const custId = typeof obj.customer === 'string' ? obj.customer : (obj.customer?.id || null)
+	if (custId && !subId) {
+		const agentsForCust = db.prepare('SELECT * FROM agents WHERE stripe_customer_id = ?').all(custId)
+		if (agentsForCust.length === 1) return agentsForCust[0]
 	}
 	return null
 }
 
-async function notifyAgentAdmins (agentId, { subject, text, html }) {
+async function notifyAgentAdmins (agentId, { subject, text, html, sms }) {
+	const agent = db.prepare('SELECT id, name, phone FROM agents WHERE id = ?').get(agentId)
 	const admins = db.prepare(`
-		SELECT DISTINCT COALESCE(NULLIF(at.email, ''), ui.identifier) as email
+		SELECT at.user_id,
+			COALESCE(
+				NULLIF(at.email, ''),
+				(SELECT identifier FROM user_identities WHERE user_id = at.user_id AND provider = 'email' ORDER BY is_contact DESC, is_profile DESC, created_at ASC LIMIT 1)
+			) as email,
+			COALESCE(
+				(SELECT identifier FROM user_identities WHERE user_id = at.user_id AND provider = 'phone' AND is_contact = 1 LIMIT 1),
+				NULLIF(at.phone, '')
+			) as phone
 		FROM agent_team at
-		LEFT JOIN user_identities ui ON ui.user_id = at.user_id AND ui.provider = 'email'
 		WHERE at.agent_id = ? AND at.role = 'admin'
 	`).all(agentId)
-	const emails = admins.map(a => a.email).filter(Boolean)
+	const emails = [...new Set(admins.map(a => a.email).filter(Boolean))]
+	const phones = [...new Set(admins.map(a => a.phone).filter(Boolean))]
 	const results = []
 	for (const email of emails) {
 		try {
 			const res = await sendMail({ to: email, subject, text, html })
-			results.push({ email, ok: true, res })
+			results.push({ channel: 'email', email, ok: true, res })
 		} catch (err) {
 			console.error(`[Stripe] Failed to email admin ${email} for agent ${agentId}:`, err.message)
-			results.push({ email, ok: false, error: err.message })
+			results.push({ channel: 'email', email, ok: false, error: err.message })
+		}
+	}
+	const smsBody = sms || text
+	if (agent?.phone && smsBody && phones.length > 0) {
+		for (const phone of phones) {
+			try {
+				const res = await sendSms(phone, agent.phone, smsBody)
+				results.push({ channel: 'sms', phone, ok: true, res })
+			} catch (err) {
+				console.error(`[Stripe] Failed to SMS admin ${phone} for agent ${agentId}:`, err.message)
+				results.push({ channel: 'sms', phone, ok: false, error: err.message })
+			}
 		}
 	}
 	return results
@@ -564,6 +710,21 @@ async function handleBillingWebhook (event) {
 		}
 		const customerId = typeof obj.customer === 'string' ? obj.customer : (obj.customer?.id || agent.stripe_customer_id)
 		const subscriptionId = typeof obj.subscription === 'string' ? obj.subscription : (obj.subscription?.id || agent.stripe_subscription_id)
+		const checkoutUserId = obj.metadata?.user_id || null
+		if (checkoutUserId && customerId) {
+			db.prepare('UPDATE users SET stripe_customer_id = COALESCE(stripe_customer_id, ?) WHERE id = ?').run(customerId, checkoutUserId)
+		}
+		const previousSubscriptionId = agent.stripe_subscription_id
+		if (previousSubscriptionId && subscriptionId && previousSubscriptionId !== subscriptionId) {
+			try {
+				await cancelSubscription(previousSubscriptionId)
+				if (!process.env.NODE_TEST_CONTEXT) {
+					console.log(`[Stripe Webhook] Canceled previous subscription ${previousSubscriptionId} on agent ${agent.id} after billing handoff to ${subscriptionId}`)
+				}
+			} catch (err) {
+				console.warn(`[Stripe Webhook] Failed to cancel previous subscription ${previousSubscriptionId}:`, err.message)
+			}
+		}
 		const plan = obj.metadata?.plan || agent.plan || 'starter'
 		const phoneNumber = obj.metadata?.phone_number || agent.phone || null
 		const allowOverages = obj.metadata?.allow_overages !== undefined ? Number(obj.metadata.allow_overages) : undefined
@@ -593,7 +754,7 @@ async function handleBillingWebhook (event) {
 			periodEnd
 		})
 		notifyChange({ agentId: agent.id })
-		return { ok: true, type, agentId: agent.id, status: updated.status, phone: updated.phone }
+		return { ok: true, type, agentId: agent.id, status: updated.status, phone: updated.phone, replacedSubscriptionId: (previousSubscriptionId && previousSubscriptionId !== subscriptionId) ? previousSubscriptionId : null }
 	}
 	if (type === 'invoice.paid') {
 		const agent = resolveAgentFromStripeObject(obj)
@@ -640,13 +801,14 @@ async function handleBillingWebhook (event) {
 		`).run(agent.id)
 		const appName = getAppName()
 		const baseUrl = resolveAppBaseUrl()
-		const billingUrl = `${baseUrl}/agents/${agent.id}/settings`
+		const billingUrl = `${baseUrl}/agents/${agent.id}/plan`
 		const safeAgentName = escapeHtml(agent.name)
 		const safeBillingUrl = escapeHtml(billingUrl)
 		await notifyAgentAdmins(agent.id, {
 			subject: `[Action Required] Payment failed for ${agent.name} on ${appName}`,
 			text: `We were unable to process the subscription payment for your agent "${agent.name}".\n\nAgent operations have been temporarily paused (status: past_due). Please update your payment method in the billing portal to restore service immediately:\n${billingUrl}`,
-			html: `<p>We were unable to process the subscription payment for your agent <strong>${safeAgentName}</strong>.</p><p>Agent operations have been temporarily paused. Please update your payment method to restore service immediately:</p><p><a href="${safeBillingUrl}">Manage Billing for ${safeAgentName}</a></p>`
+			html: `<p>We were unable to process the subscription payment for your agent <strong>${safeAgentName}</strong>.</p><p>Agent operations have been temporarily paused. Please update your payment method to restore service immediately:</p><p><a href="${safeBillingUrl}">Manage Billing for ${safeAgentName}</a></p>`,
+			sms: `[${appName}] Payment failed for "${agent.name}". Operations are paused. Update billing: ${billingUrl}`
 		})
 		notifyChange({ agentId: agent.id })
 		return { ok: true, type, agentId: agent.id, status: 'past_due' }
@@ -657,6 +819,9 @@ async function handleBillingWebhook (event) {
 			console.warn('[Stripe Webhook] customer.subscription.deleted: could not resolve agent from subscription', obj.id)
 			return { ok: true, ignored: true, reason: 'agent_not_found' }
 		}
+		if (agent.stripe_subscription_id && obj.id && agent.stripe_subscription_id !== obj.id) {
+			return { ok: true, ignored: true, reason: 'superseded_subscription' }
+		}
 		await cancelAgentPhone(agent.id)
 		notifyChange({ agentId: agent.id })
 		return { ok: true, type, agentId: agent.id, status: 'canceled' }
@@ -665,6 +830,9 @@ async function handleBillingWebhook (event) {
 		const agent = resolveAgentFromStripeObject(obj)
 		if (!agent) {
 			return { ok: true, ignored: true, reason: 'agent_not_found' }
+		}
+		if (agent.stripe_subscription_id && obj.id && agent.stripe_subscription_id !== obj.id) {
+			return { ok: true, ignored: true, reason: 'superseded_subscription' }
 		}
 		const plan = await resolvePlanFromItems(obj.items?.data || [], obj.metadata?.plan || agent.plan)
 		const { periodStart, periodEnd } = extractPeriodBounds(obj)

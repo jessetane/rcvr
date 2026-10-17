@@ -25,7 +25,7 @@ The platform isolates all operations by agent/tenant:
 
 - **Agents:** Each agent possesses a dedicated phone number, customizable system prompt, first message greeting, voice settings, extraction schema, and dedicated lifecycle/billing status (`draft`, `active`, `past_due`, `canceled`).
 - **Users & Teams:** Users can belong to multiple agent teams with distinct roles (`admin`, `staff`, `developer`) and on-call statuses.
-- **Subscriptions & Billing Isolation:** Subscriptions and Stripe Customers are tied directly to agents (rather than users). Users have no individual subscriptions. Any team member with role `'admin'` on an agent can view and manage that agent's billing, checkout session, and Stripe Customer Portal.
+- **Subscriptions & Billing Isolation:** Stripe Customers are tied 1:1 to users (`users.stripe_customer_id`), while Stripe Subscriptions are tied directly to agents (`agents.stripe_subscription_id`). Only the current billing owner for an agent can open its Stripe Customer Portal, while other admins on the agent can view the current payer and take over billing under their own Stripe Customer account at any time.
 - **Data Partitioning:** Interaction records, message event logs, and settings are strictly partitioned by `agent_id`.
 - **Internal Tooling:** CLI tools in `bin/` automate agent provisioning, number acquisition, SIP trunk routing, and user management.
 

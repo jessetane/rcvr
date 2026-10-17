@@ -55,6 +55,7 @@ db.exec(`
 		id                      TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
 		display_name            TEXT DEFAULT '',
 		required_factors        INTEGER NOT NULL DEFAULT 1,
+		stripe_customer_id      TEXT DEFAULT NULL,
 		created_at              TEXT NOT NULL DEFAULT (datetime('now'))
 	)
 `)

@@ -198,9 +198,10 @@ export function registerAgentRoutes () {
 			action: 'create_checkout'
 		}
 	})
-	addRoute('POST', '/api/agents/:agentId/billing-portal', async ({ params, body }) => {
+	addRoute('POST', '/api/agents/:agentId/billing-portal', async ({ params, body, userId }) => {
 		const returnPath = body?.return_path || body?.returnPath || null
 		return billing.createPortalSession(params.agentId, {
+			userId,
 			returnPath
 		})
 	}, {
@@ -223,8 +224,8 @@ export function registerAgentRoutes () {
 			action: 'create_portal'
 		}
 	})
-	addRoute('GET', '/api/agents/:agentId/usage', async ({ params }) => {
-		const usage = await agents.getUsage(params.agentId)
+	addRoute('GET', '/api/agents/:agentId/usage', async ({ params, userId }) => {
+		const usage = await agents.getUsage(params.agentId, userId)
 		if (!usage) {
 			const err = new Error('agent not found')
 			err.status = 404

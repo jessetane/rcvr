@@ -21,7 +21,7 @@ import { discoverOAuth, registerOAuthClient, generatePkce, exchangeOAuthCode } f
 import { getAppName, parseDate, escapeHtml, validateAndNormalizeIdentifier } from './util.js'
 import { notifyChange } from './events.js'
 import { setupOrMigrateAgent, getProvider } from './voice.js'
-import { getPlanConfig, notifyAgentAdmins, cancelSubscription, reportMeterEvent } from './billing.js'
+import { getPlanConfig, notifyAgentAdmins, cancelSubscription, reportMeterEvent, getBillingAccountInfo } from './billing.js'
 import { getUserByIdentifier } from './api/account.js'
 import { saveOAuthState, consumeOAuthState } from './api/sessions.js'
 import { applyTemplate } from './api/templates.js'
@@ -913,7 +913,7 @@ async function reconcileExpiredPhones () {
 	}
 }
 
-async function getUsage (agentIdOrAgent) {
+async function getUsage (agentIdOrAgent, requestingUserId = null) {
 	const agent = typeof agentIdOrAgent === 'object' && agentIdOrAgent !== null
 		? agentIdOrAgent
 		: db.prepare('SELECT * FROM agents WHERE id = ?').get(agentIdOrAgent)
@@ -939,6 +939,7 @@ async function getUsage (agentIdOrAgent) {
 	}
 	const percent = included > 0 ? (count / included) : 1
 	const isCapped = count >= included && Number(agent.allow_overages) === 0
+	const billingInfo = await getBillingAccountInfo(agent, requestingUserId)
 	return {
 		agent_id: agent.id,
 		plan: agent.plan || 'starter',
@@ -950,7 +951,11 @@ async function getUsage (agentIdOrAgent) {
 		is_capped: isCapped,
 		period_start: periodStart,
 		period_end: agent.period_end || null,
-		last_alert: agent.last_alert !== null && agent.last_alert !== undefined ? Number(agent.last_alert) : null
+		last_alert: agent.last_alert !== null && agent.last_alert !== undefined ? Number(agent.last_alert) : null,
+		billing_user_id: billingInfo.billing_user_id,
+		billing_name: billingInfo.billing_name,
+		billing_email: billingInfo.billing_email,
+		is_billing_owner: billingInfo.is_billing_owner
 	}
 }
 
@@ -961,7 +966,7 @@ async function checkUsageAlerts (agentId) {
 	if (!usage) return null
 	const appName = getAppName()
 	const appUrl = (process.env.APP_URL || 'http://localhost:8080').replace(/\/+$/, '')
-	const settingsUrl = `${appUrl}/agents/${agent.id}/settings`
+	const planUrl = `${appUrl}/agents/${agent.id}/plan`
 	if (usage.billable_interactions >= usage.included_interactions) {
 		const currentAlert = agent.last_alert !== null && agent.last_alert !== undefined ? Number(agent.last_alert) : 0
 		if (currentAlert < 1.0) {
@@ -970,10 +975,11 @@ async function checkUsageAlerts (agentId) {
 			const text = `Your agent "${agent.name}" has reached 100% of its monthly interaction limit (${usage.billable_interactions} / ${usage.included_interactions} interactions).\n\n` +
 				(agent.allow_overages
 					? `Overages are enabled, so additional interactions will be billed at the standard metered rate for your plan.`
-					: `Operations have been capped to prevent unexpected charges. Incoming calls and messages will receive graceful fallback notices until your next billing period starts or overages are enabled in settings.`) +
-				`\n\nManage settings and overage permissions:\n${settingsUrl}\n`
-			const html = `<div style="font-family: sans-serif; line-height: 1.5; color: #111;">\n<h2>${escapeHtml(agent.name)} reached 100% plan allowance</h2>\n<p>Your agent <strong>${escapeHtml(agent.name)}</strong> has reached 100% of its monthly interaction limit (<strong>${usage.billable_interactions} / ${usage.included_interactions}</strong> interactions).</p>\n<p>${agent.allow_overages ? 'Overages are enabled, so additional interactions will be billed at the standard metered rate for your plan.' : 'Operations have been capped to prevent unexpected charges. Incoming calls and messages will receive graceful fallback notices until your next billing period starts or overages are enabled in settings.'}</p>\n<p><a href="${escapeHtml(settingsUrl)}" style="display: inline-block; padding: 10px 18px; background: #000; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600;">Manage Agent Settings</a></p>\n</div>`
-			await notifyAgentAdmins(agent.id, { subject, text, html })
+					: `Operations have been capped to prevent unexpected charges. Incoming calls and messages will receive graceful fallback notices until your next billing period starts or overages are enabled.`) +
+				`\n\nManage plan and overage permissions:\n${planUrl}\n`
+			const html = `<div style="font-family: sans-serif; line-height: 1.5; color: #111;">\n<h2>${escapeHtml(agent.name)} reached 100% plan allowance</h2>\n<p>Your agent <strong>${escapeHtml(agent.name)}</strong> has reached 100% of its monthly interaction limit (<strong>${usage.billable_interactions} / ${usage.included_interactions}</strong> interactions).</p>\n<p>${agent.allow_overages ? 'Overages are enabled, so additional interactions will be billed at the standard metered rate for your plan.' : 'Operations have been capped to prevent unexpected charges. Incoming calls and messages will receive graceful fallback notices until your next billing period starts or overages are enabled.'}</p>\n<p><a href="${escapeHtml(planUrl)}" style="display: inline-block; padding: 10px 18px; background: #000; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600;">Manage Plan & Usage</a></p>\n</div>`
+			const sms = `[${appName}] "${agent.name}" reached 100% of its monthly limit (${usage.billable_interactions}/${usage.included_interactions}). ${agent.allow_overages ? 'Overages active.' : 'Operations capped.'} Manage: ${planUrl}`
+			await notifyAgentAdmins(agent.id, { subject, text, html, sms })
 			return { alerted: 1.0, count: usage.billable_interactions, limit: usage.included_interactions }
 		}
 	} else if (usage.percent >= 0.8) {
@@ -984,10 +990,11 @@ async function checkUsageAlerts (agentId) {
 			const text = `Your agent "${agent.name}" has used 80% of its monthly interaction limit (${usage.billable_interactions} / ${usage.included_interactions} interactions).\n\n` +
 				(agent.allow_overages
 					? `Overages are enabled, so service will continue uninterrupted if you exceed your allowance.`
-					: `To ensure uninterrupted service once you reach 100%, consider upgrading your plan or enabling overages in your agent settings.`) +
-				`\n\nReview agent usage:\n${settingsUrl}\n`
-			const html = `<div style="font-family: sans-serif; line-height: 1.5; color: #111;">\n<h2>${escapeHtml(agent.name)} reached 80% plan allowance</h2>\n<p>Your agent <strong>${escapeHtml(agent.name)}</strong> has used 80% of its monthly interaction limit (<strong>${usage.billable_interactions} / ${usage.included_interactions}</strong> interactions).</p>\n<p>${agent.allow_overages ? 'Overages are enabled, so service will continue uninterrupted if you exceed your allowance.' : 'To ensure uninterrupted service once you reach 100%, consider upgrading your plan or enabling overages in your agent settings.'}</p>\n<p><a href="${escapeHtml(settingsUrl)}" style="display: inline-block; padding: 10px 18px; background: #000; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600;">Review Agent Settings</a></p>\n</div>`
-			await notifyAgentAdmins(agent.id, { subject, text, html })
+					: `To ensure uninterrupted service once you reach 100%, consider upgrading your plan or enabling overages.`) +
+				`\n\nReview agent plan and usage:\n${planUrl}\n`
+			const html = `<div style="font-family: sans-serif; line-height: 1.5; color: #111;">\n<h2>${escapeHtml(agent.name)} reached 80% plan allowance</h2>\n<p>Your agent <strong>${escapeHtml(agent.name)}</strong> has used 80% of its monthly interaction limit (<strong>${usage.billable_interactions} / ${usage.included_interactions}</strong> interactions).</p>\n<p>${agent.allow_overages ? 'Overages are enabled, so service will continue uninterrupted if you exceed your allowance.' : 'To ensure uninterrupted service once you reach 100%, consider upgrading your plan or enabling overages.'}</p>\n<p><a href="${escapeHtml(planUrl)}" style="display: inline-block; padding: 10px 18px; background: #000; color: #fff; text-decoration: none; border-radius: 6px; font-weight: 600;">Review Plan & Usage</a></p>\n</div>`
+			const sms = `[${appName}] "${agent.name}" reached 80% of its monthly limit (${usage.billable_interactions}/${usage.included_interactions}). ${agent.allow_overages ? 'Overages enabled.' : 'Enable overages to avoid cap:'} ${planUrl}`
+			await notifyAgentAdmins(agent.id, { subject, text, html, sms })
 			return { alerted: 0.8, count: usage.billable_interactions, limit: usage.included_interactions }
 		}
 	}

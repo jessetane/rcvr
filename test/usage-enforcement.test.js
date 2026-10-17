@@ -194,6 +194,20 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 		})
 		const resetAgent = db.prepare('SELECT last_alert FROM agents WHERE id = ?').get(agent.id)
 		assert.equal(resetAgent.last_alert, null)
+
+		// Phone-only admin with is_contact = 1 receives SMS via notifyAgentAdmins
+		const phoneOnlyAdminId = 'test_user_phone_admin_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Phone Only Admin')`).run(phoneOnlyAdminId)
+		db.prepare(`INSERT INTO user_identities (user_id, provider, identifier, is_contact) VALUES (?, 'phone', '+15554443322', 1)`).run(phoneOnlyAdminId)
+		db.prepare(`INSERT INTO agent_team (agent_id, user_id, role, display_name, phone) VALUES (?, ?, 'admin', 'Phone Only Admin', '+15554443322')`).run(agent.id, phoneOnlyAdminId)
+		const notifyResults = await billing.notifyAgentAdmins(agent.id, {
+			subject: 'Test Alert',
+			text: 'Full email alert text',
+			html: '<p>Full email alert</p>',
+			sms: 'Short SMS alert'
+		})
+		assert.equal(notifyResults.some(r => r.channel === 'email' && r.email === 'admin_alert@example.com' && r.ok), true)
+		assert.equal(notifyResults.some(r => r.channel === 'sms' && r.phone === '+15554443322' && r.ok), true)
 	})
 
 	await t.test('inbound voice gate pauses delinquent agents with polite say and zero forwarding', async () => {

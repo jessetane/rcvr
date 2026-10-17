@@ -228,7 +228,7 @@ function listIdentities (userId) {
 }
 
 function getAccount (userId, currentSessionId) {
-	const user = db.prepare(`SELECT id, display_name, required_factors, created_at FROM users WHERE id = ?`).get(userId)
+	const user = db.prepare(`SELECT id, display_name, required_factors, stripe_customer_id, created_at FROM users WHERE id = ?`).get(userId)
 	if (!user) {
 		const err = new Error('user not found')
 		err.status = 404
@@ -239,6 +239,7 @@ function getAccount (userId, currentSessionId) {
 			id: user.id,
 			display_name: user.display_name,
 			required_factors: user.required_factors || 1,
+			stripe_customer_id: user.stripe_customer_id || null,
 			created_at: user.created_at
 		},
 		identities: listIdentities(userId),
@@ -442,10 +443,11 @@ function mergeUsers (sourceUserId, targetUserId) {
 	}
 	const roleHierarchy = { admin: 3, developer: 2, staff: 1 }
 	const doMerge = db.transaction(() => {
-		const sourceUser = db.prepare(`SELECT required_factors FROM users WHERE id = ?`).get(sourceUserId)
-		const targetUser = db.prepare(`SELECT required_factors FROM users WHERE id = ?`).get(targetUserId)
+		const sourceUser = db.prepare(`SELECT required_factors, stripe_customer_id FROM users WHERE id = ?`).get(sourceUserId)
+		const targetUser = db.prepare(`SELECT required_factors, stripe_customer_id FROM users WHERE id = ?`).get(targetUserId)
 		const maxFactors = Math.max(sourceUser?.required_factors || 1, targetUser?.required_factors || 1)
-		db.prepare(`UPDATE users SET required_factors = ? WHERE id = ?`).run(maxFactors, targetUserId)
+		const mergedCustomerId = targetUser?.stripe_customer_id || sourceUser?.stripe_customer_id || null
+		db.prepare(`UPDATE users SET required_factors = ?, stripe_customer_id = ? WHERE id = ?`).run(maxFactors, mergedCustomerId, targetUserId)
 		const sourceIdentities = db.prepare(`SELECT id, provider, identifier FROM user_identities WHERE user_id = ?`).all(sourceUserId)
 		for (const si of sourceIdentities) {
 			const existingTargetIdent = db.prepare(`SELECT id FROM user_identities WHERE user_id = ? AND provider = ? AND identifier = ?`).get(targetUserId, si.provider, si.identifier)
