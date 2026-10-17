@@ -5,7 +5,6 @@ import { parseUA, maskIdentifier, getAppName } from '../util.js'
 import { sendMail } from '../email.js'
 import { validateAuthorizeParams, verifyCodeChallenge } from '../oauth.js'
 import {
-	cleanExpiredSessions,
 	parseMeta,
 	parseVerifiedIdentities,
 	getSession,
@@ -21,6 +20,9 @@ import {
 	createToken
 } from './sessions.js'
 import {
+	verifyEmailChallengeCode,
+	ensureUserAndIdentity,
+	resolveIdentityLinkOrMerge,
 	getAccount,
 	updateSecuritySettings,
 	getUserById,
@@ -63,14 +65,6 @@ export {
 	mergeUsers
 }
 
-function verifyOtpCode (expected, received) {
-	if (typeof expected !== 'string' || typeof received !== 'string') return false
-	const bufA = Buffer.from(expected.trim())
-	const bufB = Buffer.from(received.trim())
-	if (bufA.byteLength !== bufB.byteLength) return false
-	return crypto.timingSafeEqual(bufA, bufB)
-}
-
 async function sendEmailChallengeOtp ({ identifier, magicToken, code, returnTo, userAgent, ip }) {
 	const appUrl = process.env.APP_URL || 'http://localhost:8080'
 	const queryParams = new URLSearchParams({ token: magicToken })
@@ -92,6 +86,23 @@ async function sendEmailChallengeOtp ({ identifier, magicToken, code, returnTo, 
 	})
 }
 
+function getPendingIdentitiesForUser (userId, verifiedIdentities) {
+	if (!userId) return []
+	const allIdentities = db.prepare(`
+		SELECT id, provider, identifier, is_contact, is_profile
+		FROM user_identities
+		WHERE user_id = ?
+	`).all(userId)
+	const verifiedIds = new Set(verifiedIdentities.map(v => v.identity_id))
+	return allIdentities
+		.filter(ident => !verifiedIds.has(ident.id))
+		.map(ident => ({
+			id: ident.id,
+			provider: ident.provider,
+			masked: maskIdentifier(ident.identifier)
+		}))
+}
+
 function formatChallengeStatus (challengeRow) {
 	const meta = parseMeta(challengeRow.meta)
 	const isMerge = meta.kind === 'merge'
@@ -102,19 +113,7 @@ function formatChallengeStatus (challengeRow) {
 	if (targetUserId) {
 		const targetUser = db.prepare(`SELECT id, display_name, required_factors FROM users WHERE id = ?`).get(targetUserId)
 		requiredFactors = targetUser?.required_factors || 1
-		const allIdentities = db.prepare(`
-			SELECT id, provider, identifier, is_contact, is_profile
-			FROM user_identities
-			WHERE user_id = ?
-		`).all(targetUserId)
-		const verifiedIds = new Set(verifiedIdentities.map(v => v.identity_id))
-		pendingIdentities = allIdentities
-			.filter(ident => !verifiedIds.has(ident.id))
-			.map(ident => ({
-				id: ident.id,
-				provider: ident.provider,
-				masked: maskIdentifier(ident.identifier)
-			}))
+		pendingIdentities = getPendingIdentitiesForUser(targetUserId, verifiedIdentities)
 	}
 	const remainingFactors = Math.max(0, requiredFactors - verifiedIdentities.length)
 	return {
@@ -162,7 +161,6 @@ function transitionToOauthConsent (sessionId, userId, verifiedIdentities, return
 }
 
 function getAuthStatus (sessionId, { isCookieSession = false } = {}) {
-	cleanExpiredSessions()
 	if (!sessionId) return { authenticated: false, complete: false, pending: false }
 	const row = db.prepare(`
 		SELECT * FROM sessions
@@ -225,7 +223,6 @@ function getAuthStatus (sessionId, { isCookieSession = false } = {}) {
 }
 
 async function createChallenge (arg, userAgent, ip, returnTo, existingSessionId = null, identity = null, channel = 'sms') {
-	cleanExpiredSessions()
 	const opts = (arg && typeof arg === 'object' && !Array.isArray(arg)) ? arg : {
 		identifier: arg,
 		userAgent,
@@ -354,7 +351,6 @@ async function createChallenge (arg, userAgent, ip, returnTo, existingSessionId 
 
 function getMagicOtp (token) {
 	if (!token) return null
-	cleanExpiredSessions()
 	const row = db.prepare(`
 		SELECT * FROM sessions
 		WHERE type = 'challenge' AND json_extract(meta, '$.token') = ? AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))
@@ -420,99 +416,25 @@ async function approveMagicOtp (token) {
 	if (meta.kind === 'link' && meta.target_user_id) {
 		const user = db.prepare(`SELECT * FROM users WHERE id = ?`).get(meta.target_user_id)
 		if (user) {
-			const conflict = getUserByIdentifier(email)
-			if (conflict && conflict.id !== user.id) {
-				const requiredFactors = conflict.required_factors || 1
-				if (requiredFactors > 1) {
-					const conflictIdentity = db.prepare(`SELECT id, provider, identifier FROM user_identities WHERE user_id = ? AND provider = 'email' AND identifier = ?`).get(conflict.id, email)
-					const initialVerified = [{
-						identity_id: conflictIdentity.id,
-						provider: conflictIdentity.provider,
-						identifier: conflictIdentity.identifier,
-						verified_at: new Date().toISOString()
-					}]
-					const nextMeta = {
-						kind: 'merge',
-						target_user_id: user.id,
-						provider: null,
-						identifier: null,
-						code: null,
-						token: null,
-						attempts: 0,
-						return_to: meta.return_to || null
-					}
-					const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
-					db.prepare(`
-						UPDATE sessions
-						SET user_id = ?, name = 'Account Merge Challenge', verified_identities = ?, meta = ?, expires_at = ?
-						WHERE id = ?
-					`).run(conflict.id, JSON.stringify(initialVerified), JSON.stringify(nextMeta), expiresAt, row.id)
-					return {
-						ok: true,
-						user,
-						isLink: true,
-						merging: true,
-						complete: false,
-						requiresMfa: true,
-						requiredFactors,
-						remainingFactors: requiredFactors - 1,
-						session_id: row.id
-					}
-				}
-				db.prepare(`DELETE FROM sessions WHERE id = ?`).run(row.id)
-				mergeUsers(conflict.id, user.id)
-			} else if (!conflict) {
-				const hasContact = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND provider = 'email' AND is_contact = 1`).get(user.id)
-				const hasProfile = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND is_profile = 1`).get(user.id)
-				db.prepare(`
-					INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile)
-					VALUES (lower(hex(randomblob(16))), ?, 'email', ?, ?, ?)
-				`).run(user.id, email, hasContact ? 0 : 1, hasProfile ? 0 : 1)
-				db.prepare(`DELETE FROM sessions WHERE id = ?`).run(row.id)
-			} else {
-				db.prepare(`DELETE FROM sessions WHERE id = ?`).run(row.id)
-			}
+			const res = resolveIdentityLinkOrMerge({
+				targetUserId: user.id,
+				provider: 'email',
+				identifier: email,
+				challengeRow: row,
+				returnTo: meta.return_to || null
+			})
 			return {
-				ok: true,
+				...res,
 				user,
-				isLink: true,
-				complete: true,
-				requiresMfa: false,
-				requiredFactors: user.required_factors || 1,
-				remainingFactors: 0,
-				session_id: row.id
+				requiredFactors: res.requiredFactors ?? (user.required_factors || 1)
 			}
 		}
 	}
-	let user = row.user_id ? db.prepare(`SELECT * FROM users WHERE id = ?`).get(row.user_id) : null
-	if (!user) {
-		user = getUserByIdentifier(email)
-		if (!user) {
-			const newId = crypto.randomUUID().replace(/-/g, '')
-			user = db.prepare(`
-				INSERT INTO users (id, display_name, required_factors)
-				VALUES (?, '', 1)
-				RETURNING *
-			`).get(newId)
-			db.prepare(`
-				INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile)
-				VALUES (lower(hex(randomblob(16))), ?, 'email', ?, 1, 1)
-			`).run(user.id, email)
-		}
-	}
-	let identity = db.prepare(`
-		SELECT * FROM user_identities WHERE user_id = ? AND provider = 'email' AND identifier = ?
-	`).get(user.id, email)
-	if (!identity) {
-		const hasContact = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND provider = 'email' AND is_contact = 1`).get(user.id)
-		const hasProfile = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND is_profile = 1`).get(user.id)
-		const id = crypto.randomUUID().replace(/-/g, '')
-		db.prepare(`
-			INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile)
-			VALUES (?, ?, 'email', ?, ?, ?)
-		`).run(id, user.id, email, hasContact ? 0 : 1, hasProfile ? 0 : 1)
-		identity = db.prepare(`SELECT * FROM user_identities WHERE id = ?`).get(id)
-	}
+	const { user, identity } = ensureUserAndIdentity({
+		userId: row.user_id,
+		provider: 'email',
+		identifier: email
+	})
 	const existingVerified = parseVerifiedIdentities(row.verified_identities)
 	const filtered = existingVerified.filter(v => v.identity_id !== identity.id)
 	filtered.push({
@@ -604,7 +526,6 @@ async function approveMagicOtp (token) {
 }
 
 async function answerChallenge (sessionIdOrBody, bodyArg = {}, userAgent, ip) {
-	cleanExpiredSessions()
 	let sessionId = null
 	let body = {}
 	if (typeof sessionIdOrBody === 'string') {
@@ -737,33 +658,7 @@ async function answerChallenge (sessionIdOrBody, bodyArg = {}, userAgent, ip) {
 		throw err
 	}
 	if (provider === 'email') {
-		if (!meta.code) {
-			const err = new Error('invalid or expired code')
-			err.status = 400
-			throw err
-		}
-		const attempts = meta.attempts || 0
-		if (attempts >= 5) {
-			db.prepare(`DELETE FROM sessions WHERE id = ?`).run(challenge.id)
-			const err = new Error('too many failed attempts, please request a new code')
-			err.status = 429
-			throw err
-		}
-		if (!verifyOtpCode(meta.code, String(code))) {
-			const nextAttempts = attempts + 1
-			if (nextAttempts >= 5) {
-				const burnedMeta = { ...meta, code: null, token: null, attempts: nextAttempts }
-				db.prepare(`UPDATE sessions SET meta = ? WHERE id = ?`).run(JSON.stringify(burnedMeta), challenge.id)
-				const err = new Error('too many failed attempts, please request a new code')
-				err.status = 429
-				throw err
-			}
-			const updatedMeta = { ...meta, attempts: nextAttempts }
-			db.prepare(`UPDATE sessions SET meta = ? WHERE id = ?`).run(JSON.stringify(updatedMeta), challenge.id)
-			const err = new Error('invalid or expired code')
-			err.status = 400
-			throw err
-		}
+		verifyEmailChallengeCode(challenge, meta, code)
 	} else {
 		const isValid = await checkVerify(identifier, code)
 		if (!isValid) {
@@ -773,47 +668,24 @@ async function answerChallenge (sessionIdOrBody, bodyArg = {}, userAgent, ip) {
 		}
 	}
 	const isMerge = meta.kind === 'merge'
-	let user = null
+	if (isMerge && !challenge.user_id) {
+		const err = new Error('user not found')
+		err.status = 404
+		throw err
+	}
 	if (isMerge) {
-		user = db.prepare(`SELECT * FROM users WHERE id = ?`).get(challenge.user_id)
-		if (!user) {
+		const targetUser = db.prepare(`SELECT * FROM users WHERE id = ?`).get(challenge.user_id)
+		if (!targetUser) {
 			const err = new Error('user not found')
 			err.status = 404
 			throw err
 		}
-	} else {
-		if (challenge.user_id) {
-			user = db.prepare(`SELECT * FROM users WHERE id = ?`).get(challenge.user_id)
-		}
-		if (!user) {
-			user = getUserByIdentifier(identifier)
-		}
-		if (!user) {
-			const newId = crypto.randomUUID().replace(/-/g, '')
-			user = db.prepare(`
-				INSERT INTO users (id, display_name, required_factors)
-				VALUES (?, '', 1)
-				RETURNING *
-			`).get(newId)
-			db.prepare(`
-				INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile)
-				VALUES (lower(hex(randomblob(16))), ?, ?, ?, 1, 1)
-			`).run(user.id, provider, identifier)
-		}
 	}
-	let identity = db.prepare(`
-		SELECT * FROM user_identities WHERE user_id = ? AND provider = ? AND identifier = ?
-	`).get(user.id, provider, identifier)
-	if (!identity) {
-		const hasContact = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND provider = ? AND is_contact = 1`).get(user.id, provider)
-		const hasProfile = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND is_profile = 1`).get(user.id)
-		const id = crypto.randomUUID().replace(/-/g, '')
-		db.prepare(`
-			INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile)
-			VALUES (?, ?, ?, ?, ?, ?)
-		`).run(id, user.id, provider, identifier, hasContact ? 0 : 1, hasProfile ? 0 : 1)
-		identity = db.prepare(`SELECT * FROM user_identities WHERE id = ?`).get(id)
-	}
+	const { user, identity } = ensureUserAndIdentity({
+		userId: challenge.user_id,
+		provider,
+		identifier
+	})
 	const filtered = verifiedIdentities.filter(v => v.identity_id !== identity.id)
 	filtered.push({
 		identity_id: identity.id,
@@ -823,52 +695,20 @@ async function answerChallenge (sessionIdOrBody, bodyArg = {}, userAgent, ip) {
 	})
 	const requiredFactors = user.required_factors || 1
 	const complete = filtered.length >= requiredFactors
-	if (isMerge) {
-		if (complete) {
-			const targetUserId = meta.target_user_id
-			db.prepare(`DELETE FROM sessions WHERE id = ?`).run(challenge.id)
-			mergeUsers(challenge.user_id, targetUserId)
-			const loggedInUser = db.prepare(`SELECT * FROM users WHERE id = ?`).get(targetUserId)
-			return {
-				ok: true,
-				complete: true,
-				merging: true,
-				merged: true,
-				user: loggedInUser,
-				verifiedIdentities: filtered,
-				requiredFactors,
-				remainingFactors: 0
-			}
-		}
-		const nextMeta = {
-			...meta,
-			provider: null,
-			identifier: null,
-			code: null,
-			token: null,
-			attempts: 0
-		}
-		const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
-		db.prepare(`
-			UPDATE sessions
-			SET verified_identities = ?, meta = ?, expires_at = ?
-			WHERE id = ?
-		`).run(JSON.stringify(filtered), JSON.stringify(nextMeta), expiresAt, challenge.id)
-		const allIdentities = db.prepare(`SELECT id, provider, identifier, is_contact, is_profile FROM user_identities WHERE user_id = ?`).all(user.id)
-		const verifiedIds = new Set(filtered.map(v => v.identity_id))
-		const pendingIdentities = allIdentities
-			.filter(i => !verifiedIds.has(i.id))
-			.map(i => ({ id: i.id, provider: i.provider, masked: maskIdentifier(i.identifier) }))
+	if (isMerge && complete) {
+		const targetUserId = meta.target_user_id
+		db.prepare(`DELETE FROM sessions WHERE id = ?`).run(challenge.id)
+		mergeUsers(challenge.user_id, targetUserId)
+		const loggedInUser = db.prepare(`SELECT * FROM users WHERE id = ?`).get(targetUserId)
 		return {
 			ok: true,
-			complete: false,
+			complete: true,
 			merging: true,
-			user: null,
+			merged: true,
+			user: loggedInUser,
 			verifiedIdentities: filtered,
 			requiredFactors,
-			remainingFactors: Math.max(0, requiredFactors - filtered.length),
-			pendingIdentities,
-			session_id: challenge.id
+			remainingFactors: 0
 		}
 	}
 	if (complete) {
@@ -920,14 +760,11 @@ async function answerChallenge (sessionIdOrBody, bodyArg = {}, userAgent, ip) {
 		SET user_id = ?, verified_identities = ?, meta = ?, expires_at = ?
 		WHERE id = ?
 	`).run(user.id, JSON.stringify(filtered), JSON.stringify(nextMeta), expiresAt, challenge.id)
-	const allIdentities = db.prepare(`SELECT id, provider, identifier, is_contact, is_profile FROM user_identities WHERE user_id = ?`).all(user.id)
-	const verifiedIds = new Set(filtered.map(v => v.identity_id))
-	const pendingIdentities = allIdentities
-		.filter(i => !verifiedIds.has(i.id))
-		.map(i => ({ id: i.id, provider: i.provider, masked: maskIdentifier(i.identifier) }))
+	const pendingIdentities = getPendingIdentitiesForUser(user.id, filtered)
 	return {
 		ok: true,
 		complete: false,
+		...(isMerge ? { merging: true } : {}),
 		user: null,
 		verifiedIdentities: filtered,
 		requiredFactors,

@@ -3,9 +3,13 @@ import db from '../db.js'
 import { normalizePhone, startVerify, checkVerify } from '../phone.js'
 import { parseUA, getAppName } from '../util.js'
 import { sendMail } from '../email.js'
-import { cleanExpiredSessions, parseMeta, listSessions } from './sessions.js'
+import { parseMeta, listSessions } from './sessions.js'
 
 export {
+	verifyOtpCode,
+	verifyEmailChallengeCode,
+	ensureUserAndIdentity,
+	resolveIdentityLinkOrMerge,
 	getAccount,
 	updateSecuritySettings,
 	getUserById,
@@ -24,6 +28,161 @@ function verifyOtpCode (expected, received) {
 	const bufB = Buffer.from(received.trim())
 	if (bufA.byteLength !== bufB.byteLength) return false
 	return crypto.timingSafeEqual(bufA, bufB)
+}
+
+function verifyEmailChallengeCode (challenge, meta, code, { deleteOnExhaust = false } = {}) {
+	if (!challenge || !meta?.code) {
+		const err = new Error('invalid or expired code')
+		err.status = 400
+		throw err
+	}
+	const attempts = meta.attempts || 0
+	if (attempts >= 5) {
+		db.prepare(`DELETE FROM sessions WHERE id = ?`).run(challenge.id)
+		const err = new Error('too many failed attempts, please request a new code')
+		err.status = 429
+		throw err
+	}
+	if (!verifyOtpCode(meta.code, String(code))) {
+		const nextAttempts = attempts + 1
+		if (nextAttempts >= 5) {
+			if (deleteOnExhaust) {
+				db.prepare(`DELETE FROM sessions WHERE id = ?`).run(challenge.id)
+			} else {
+				const burnedMeta = { ...meta, code: null, token: null, attempts: nextAttempts }
+				db.prepare(`UPDATE sessions SET meta = ? WHERE id = ?`).run(JSON.stringify(burnedMeta), challenge.id)
+			}
+			const err = new Error('too many failed attempts, please request a new code')
+			err.status = 429
+			throw err
+		}
+		const updatedMeta = { ...meta, attempts: nextAttempts }
+		db.prepare(`UPDATE sessions SET meta = ? WHERE id = ?`).run(JSON.stringify(updatedMeta), challenge.id)
+		const err = new Error('invalid or expired code')
+		err.status = 400
+		throw err
+	}
+}
+
+function ensureUserAndIdentity ({ userId = null, provider, identifier }) {
+	let user = userId ? db.prepare(`SELECT * FROM users WHERE id = ?`).get(userId) : null
+	if (!user) {
+		user = getUserByIdentifier(identifier)
+	}
+	if (!user) {
+		const newId = crypto.randomUUID().replace(/-/g, '')
+		user = db.prepare(`
+			INSERT INTO users (id, display_name, required_factors)
+			VALUES (?, '', 1)
+			RETURNING *
+		`).get(newId)
+		db.prepare(`
+			INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile)
+			VALUES (lower(hex(randomblob(16))), ?, ?, ?, 1, 1)
+		`).run(user.id, provider, identifier)
+	}
+	let identity = db.prepare(`
+		SELECT * FROM user_identities WHERE user_id = ? AND provider = ? AND identifier = ?
+	`).get(user.id, provider, identifier)
+	if (!identity) {
+		const hasContact = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND provider = ? AND is_contact = 1`).get(user.id, provider)
+		const hasProfile = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND is_profile = 1`).get(user.id)
+		const id = crypto.randomUUID().replace(/-/g, '')
+		db.prepare(`
+			INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile)
+			VALUES (?, ?, ?, ?, ?, ?)
+		`).run(id, user.id, provider, identifier, hasContact ? 0 : 1, hasProfile ? 0 : 1)
+		identity = db.prepare(`SELECT * FROM user_identities WHERE id = ?`).get(id)
+	}
+	return { user, identity }
+}
+
+function resolveIdentityLinkOrMerge ({ targetUserId, provider, identifier, challengeRow = null, returnTo = null }) {
+	const conflict = getUserByIdentifier(identifier)
+	if (conflict && conflict.id !== targetUserId) {
+		const requiredFactors = conflict.required_factors || 1
+		if (requiredFactors > 1) {
+			const conflictIdentity = db.prepare(`
+				SELECT id, provider, identifier FROM user_identities
+				WHERE user_id = ? AND provider = ? AND identifier = ?
+			`).get(conflict.id, provider, identifier)
+			const initialVerified = [{
+				identity_id: conflictIdentity.id,
+				provider: conflictIdentity.provider,
+				identifier: conflictIdentity.identifier,
+				verified_at: new Date().toISOString()
+			}]
+			const mergeMeta = {
+				kind: 'merge',
+				target_user_id: targetUserId,
+				provider: null,
+				identifier: null,
+				code: null,
+				token: null,
+				attempts: 0,
+				return_to: returnTo || null
+			}
+			const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
+			let mergeSession
+			if (challengeRow) {
+				mergeSession = db.prepare(`
+					UPDATE sessions
+					SET user_id = ?, name = 'Account Merge Challenge', verified_identities = ?, meta = ?, expires_at = ?
+					WHERE id = ?
+					RETURNING *
+				`).get(conflict.id, JSON.stringify(initialVerified), JSON.stringify(mergeMeta), expiresAt, challengeRow.id)
+			} else {
+				mergeSession = db.prepare(`
+					INSERT INTO sessions (user_id, type, name, verified_identities, meta, expires_at)
+					VALUES (?, 'challenge', 'Account Merge Challenge', ?, ?, ?)
+					RETURNING *
+				`).get(conflict.id, JSON.stringify(initialVerified), JSON.stringify(mergeMeta), expiresAt)
+			}
+			return {
+				ok: true,
+				provider,
+				identifier,
+				isLink: true,
+				merging: true,
+				complete: false,
+				requiresMfa: true,
+				requiredFactors,
+				remainingFactors: requiredFactors - 1,
+				session_id: mergeSession.id
+			}
+		}
+		if (challengeRow) {
+			db.prepare(`DELETE FROM sessions WHERE id = ?`).run(challengeRow.id)
+		}
+		mergeUsers(conflict.id, targetUserId)
+		return {
+			ok: true,
+			provider,
+			identifier,
+			isLink: true,
+			complete: true,
+			merged: true,
+			requiresMfa: false,
+			remainingFactors: 0,
+			session_id: challengeRow?.id || null
+		}
+	}
+	if (challengeRow) {
+		db.prepare(`DELETE FROM sessions WHERE id = ?`).run(challengeRow.id)
+	}
+	if (!conflict) {
+		ensureUserAndIdentity({ userId: targetUserId, provider, identifier })
+	}
+	return {
+		ok: true,
+		provider,
+		identifier,
+		isLink: true,
+		complete: true,
+		requiresMfa: false,
+		remainingFactors: 0,
+		session_id: challengeRow?.id || null
+	}
 }
 
 function getUserById (userId) {
@@ -69,7 +228,6 @@ function listIdentities (userId) {
 }
 
 function getAccount (userId, currentSessionId) {
-	cleanExpiredSessions()
 	const user = db.prepare(`SELECT id, display_name, required_factors, created_at FROM users WHERE id = ?`).get(userId)
 	if (!user) {
 		const err = new Error('user not found')
@@ -133,7 +291,6 @@ async function requestIdentityLink (userId, { provider, identifier, channel = 's
 		err.status = 400
 		throw err
 	}
-	cleanExpiredSessions()
 	let cleanIdentifier = identifier.trim()
 	if (provider === 'email') {
 		cleanIdentifier = cleanIdentifier.toLowerCase()
@@ -228,7 +385,6 @@ async function verifyIdentityLink (userId, { provider, identifier, code, session
 		err.status = 400
 		throw err
 	}
-	cleanExpiredSessions()
 	let cleanIdentifier = identifier.trim()
 	if (provider === 'email') {
 		cleanIdentifier = cleanIdentifier.toLowerCase()
@@ -261,32 +417,7 @@ async function verifyIdentityLink (userId, { provider, identifier, code, session
 	}
 	const existingLinkMeta = linkChallenge ? parseMeta(linkChallenge.meta) : null
 	if (provider === 'email') {
-		if (!linkChallenge || !existingLinkMeta?.code) {
-			const err = new Error('invalid or expired code')
-			err.status = 400
-			throw err
-		}
-		const attempts = existingLinkMeta.attempts || 0
-		if (attempts >= 5) {
-			db.prepare(`DELETE FROM sessions WHERE id = ?`).run(linkChallenge.id)
-			const err = new Error('too many failed attempts, please request a new code')
-			err.status = 429
-			throw err
-		}
-		if (!verifyOtpCode(existingLinkMeta.code, String(code))) {
-			const nextAttempts = attempts + 1
-			if (nextAttempts >= 5) {
-				db.prepare(`DELETE FROM sessions WHERE id = ?`).run(linkChallenge.id)
-				const err = new Error('too many failed attempts, please request a new code')
-				err.status = 429
-				throw err
-			}
-			const updatedMeta = { ...existingLinkMeta, attempts: nextAttempts }
-			db.prepare(`UPDATE sessions SET meta = ? WHERE id = ?`).run(JSON.stringify(updatedMeta), linkChallenge.id)
-			const err = new Error('invalid or expired code')
-			err.status = 400
-			throw err
-		}
+		verifyEmailChallengeCode(linkChallenge, existingLinkMeta, code, { deleteOnExhaust: true })
 	} else if (provider === 'phone') {
 		const isValid = await checkVerify(cleanIdentifier, code)
 		if (!isValid) {
@@ -295,77 +426,13 @@ async function verifyIdentityLink (userId, { provider, identifier, code, session
 			throw err
 		}
 	}
-	const conflict = getUserByIdentifier(cleanIdentifier)
-	if (conflict && conflict.id !== userId) {
-		const requiredFactors = conflict.required_factors || 1
-		if (requiredFactors > 1) {
-			const conflictIdentity = db.prepare(`
-				SELECT id, provider, identifier FROM user_identities
-				WHERE user_id = ? AND provider = ? AND identifier = ?
-			`).get(conflict.id, provider, cleanIdentifier)
-			const initialVerified = [{
-				identity_id: conflictIdentity.id,
-				provider: conflictIdentity.provider,
-				identifier: conflictIdentity.identifier,
-				verified_at: new Date().toISOString()
-			}]
-			const mergeMeta = {
-				kind: 'merge',
-				target_user_id: userId,
-				provider: null,
-				identifier: null,
-				code: null,
-				token: null,
-				attempts: 0,
-				return_to: existingLinkMeta?.return_to || null
-			}
-			const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
-			let mergeSession
-			if (linkChallenge) {
-				mergeSession = db.prepare(`
-					UPDATE sessions
-					SET user_id = ?, name = 'Account Merge Challenge', verified_identities = ?, meta = ?, expires_at = ?
-					WHERE id = ?
-					RETURNING *
-				`).get(conflict.id, JSON.stringify(initialVerified), JSON.stringify(mergeMeta), expiresAt, linkChallenge.id)
-			} else {
-				mergeSession = db.prepare(`
-					INSERT INTO sessions (user_id, type, name, verified_identities, meta, expires_at)
-					VALUES (?, 'challenge', 'Account Merge Challenge', ?, ?, ?)
-					RETURNING *
-				`).get(conflict.id, JSON.stringify(initialVerified), JSON.stringify(mergeMeta), expiresAt)
-			}
-			return {
-				ok: true,
-				provider,
-				identifier: cleanIdentifier,
-				merging: true,
-				complete: false,
-				requiresMfa: true,
-				requiredFactors,
-				remainingFactors: requiredFactors - 1,
-				session_id: mergeSession.id
-			}
-		}
-		if (linkChallenge) {
-			db.prepare(`DELETE FROM sessions WHERE id = ?`).run(linkChallenge.id)
-		}
-		mergeUsers(conflict.id, userId)
-		return { ok: true, provider, identifier: cleanIdentifier, complete: true, merged: true }
-	} else if (!conflict) {
-		if (linkChallenge) {
-			db.prepare(`DELETE FROM sessions WHERE id = ?`).run(linkChallenge.id)
-		}
-		const hasContact = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND provider = ? AND is_contact = 1`).get(userId, provider)
-		const hasProfile = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND is_profile = 1`).get(userId)
-		db.prepare(`
-			INSERT INTO user_identities (id, user_id, provider, identifier, is_contact, is_profile)
-			VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?)
-		`).run(userId, provider, cleanIdentifier, hasContact ? 0 : 1, hasProfile ? 0 : 1)
-	} else if (linkChallenge) {
-		db.prepare(`DELETE FROM sessions WHERE id = ?`).run(linkChallenge.id)
-	}
-	return { ok: true, provider, identifier: cleanIdentifier, complete: true }
+	return resolveIdentityLinkOrMerge({
+		targetUserId: userId,
+		provider,
+		identifier: cleanIdentifier,
+		challengeRow: linkChallenge,
+		returnTo: existingLinkMeta?.return_to || null
+	})
 }
 
 function mergeUsers (sourceUserId, targetUserId) {
