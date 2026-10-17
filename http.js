@@ -60,10 +60,22 @@ function sendIndexHtml (req, res) {
 	}
 }
 
-function readBody (req) {
+const MAX_BODY_BYTES = 2 * 1024 * 1024
+
+function readBody (req, maxBytes = MAX_BODY_BYTES) {
 	return new Promise((resolve, reject) => {
 		const chunks = []
-		req.on('data', chunk => chunks.push(chunk))
+		let total = 0
+		req.on('data', chunk => {
+			total += chunk.length
+			if (total > maxBytes) {
+				const err = new Error('Payload Too Large')
+				err.status = 413
+				req.destroy(err)
+				return reject(err)
+			}
+			chunks.push(chunk)
+		})
 		req.on('end', () => resolve(Buffer.concat(chunks)))
 		req.on('error', reject)
 	})
@@ -96,21 +108,6 @@ async function getSession (req) {
 	const session = sessions.getSession(sessionId, { ip, userAgent: ua })
 	if (session && isBearer) {
 		session.is_mcp = true
-	}
-	return session
-}
-
-async function readJson (req) {
-	const raw = (await readBody(req)).toString('utf8').trim()
-	if (!raw) return {}
-	return JSON.parse(raw)
-}
-
-async function requireSession (req, res) {
-	const session = await getSession(req)
-	if (!session) {
-		send(res, 401, { error: 'unauthorized' })
-		return null
 	}
 	return session
 }
@@ -195,11 +192,12 @@ async function handleMcp (req, res, agentId = null) {
 	if (req.rawBody !== undefined) {
 		body = req.rawBody.toString('utf8')
 	} else {
-		const chunks = []
-		for await (const chunk of req) {
-			chunks.push(chunk)
+		try {
+			const raw = await readBody(req)
+			body = raw.toString('utf8')
+		} catch (err) {
+			return send(res, err.status || 400, { error: err.message })
 		}
-		body = Buffer.concat(chunks).toString('utf8')
 	}
 	const rpcRes = await dispatchMcp(body, context)
 	res.writeHead(rpcRes.status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -245,29 +243,29 @@ async function handleHttpRequest (req, res) {
 		pathname.startsWith('/oauth/')
 	)
 	if (matched || isApiNamespace) {
-		const session = await getSession(req)
-		let body = {}
-		if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-			const raw = await readBody(req)
-			req.rawBody = raw
-			const str = raw.toString('utf8').trim()
-			if (str) {
-				if (req.headers['content-type']?.includes('application/json')) {
-					try {
-						body = JSON.parse(str)
-					} catch (err) {
-						return send(res, 400, { error: 'invalid JSON' })
-					}
-				} else {
-					try {
-						body = Object.fromEntries(new URLSearchParams(str).entries())
-					} catch {
-						body = str
+		try {
+			const session = await getSession(req)
+			let body = {}
+			if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+				const raw = await readBody(req)
+				req.rawBody = raw
+				const str = raw.toString('utf8').trim()
+				if (str) {
+					if (req.headers['content-type']?.includes('application/json')) {
+						try {
+							body = JSON.parse(str)
+						} catch (err) {
+							return send(res, 400, { error: 'invalid JSON' })
+						}
+					} else {
+						try {
+							body = Object.fromEntries(new URLSearchParams(str).entries())
+						} catch {
+							body = str
+						}
 					}
 				}
 			}
-		}
-		try {
 			const result = await dispatchApiRequest({
 				method: req.method,
 				url: req.url,

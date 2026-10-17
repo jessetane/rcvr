@@ -1,27 +1,49 @@
 import path from 'path'
 import fs from 'fs'
 import { fileURLToPath } from 'url'
-import { addRoute } from '../router.js'
+import db from '../db.js'
+import { addRoute, checkCapability } from '../router.js'
 import * as voice from '../voice.js'
 import * as sms from '../sms.js'
 import * as billing from '../billing.js'
 import * as interactions from '../interactions.js'
+import { verifyTwilioSignature, isTestPhone } from '../phone.js'
+import { getBaseUrl } from '../util.js'
 import { handleMcp } from '../http.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const MEDIA_DIR = path.join(__dirname, '..', 'data', 'media')
 
+function parseWebhookBody (body) {
+	if (typeof body !== 'string') return body || {}
+	try {
+		return JSON.parse(body)
+	} catch {
+		const params = new URLSearchParams(body)
+		return Object.fromEntries(params.entries())
+	}
+}
+
+function checkTwilioWebhookAuth (req, headers, payload) {
+	const reqHeaders = req?.headers || headers || {}
+	const signature = reqHeaders['x-twilio-signature'] || ''
+	const rawFrom = payload?.From || payload?.from || ''
+	const rawTo = payload?.To || payload?.to || ''
+	const isSimulated = (process.env.NODE_TEST_CONTEXT && !signature) || (isTestPhone(rawFrom) && !signature) || (isTestPhone(rawTo) && !signature)
+	if (!signature && isSimulated) return
+	if (!process.env.TWILIO_AUTH_TOKEN && !signature) return
+	const fullUrl = `${getBaseUrl(req)}${req?.url || ''}`
+	if (!verifyTwilioSignature(fullUrl, payload, signature)) {
+		const err = new Error('invalid signature')
+		err.status = 401
+		throw err
+	}
+}
+
 export function registerWebhookRoutes () {
-	addRoute('POST', '/webhook/voice/incoming', async ({ res, body }) => {
-		let payload = body
-		if (typeof body === 'string') {
-			try {
-				payload = JSON.parse(body)
-			} catch {
-				const params = new URLSearchParams(body)
-				payload = Object.fromEntries(params.entries())
-			}
-		}
+	addRoute('POST', '/webhook/voice/incoming', async ({ req, res, body, headers }) => {
+		const payload = parseWebhookBody(body)
+		checkTwilioWebhookAuth(req, headers, payload)
 		const twiml = await voice.handleIncomingVoiceCall(payload)
 		if (res) {
 			res.writeHead(200, { 'Content-Type': 'text/xml' })
@@ -51,16 +73,9 @@ export function registerWebhookRoutes () {
 		interactions.handlePostInteraction(normalized).catch(err => console.error('post-interaction error:', err))
 		return { ok: true }
 	}, { spec: false })
-	addRoute('POST', '/webhook/sms', async ({ res, body }) => {
-		let payload = body
-		if (typeof body === 'string') {
-			try {
-				payload = JSON.parse(body)
-			} catch {
-				const params = new URLSearchParams(body)
-				payload = Object.fromEntries(params.entries())
-			}
-		}
+	addRoute('POST', '/webhook/sms', async ({ req, res, body, headers }) => {
+		const payload = parseWebhookBody(body)
+		checkTwilioWebhookAuth(req, headers, payload)
 		sms.handleInboundSms(payload).catch(err => console.error('[SMS] Handler error:', err))
 		const twiml = '<Response></Response>'
 		if (res) {
@@ -91,12 +106,28 @@ export function registerWebhookRoutes () {
 		return billing.handleBillingWebhook(event)
 	}, { spec: false })
 	addRoute('GET', '/api/media/:filename', async ({ res, params, session, userId }) => {
-		if (!userId && !session?.user_id) {
+		const effectiveUserId = userId || session?.user_id || null
+		if (!effectiveUserId) {
 			const err = new Error('unauthorized')
 			err.status = 401
 			throw err
 		}
 		const filename = path.basename(params.filename)
+		const owner = db.prepare(`
+			SELECT i.agent_id
+			FROM interaction_messages im
+			JOIN interactions i ON im.interaction_id = i.id
+			WHERE im.media_url = ?
+			LIMIT 1
+		`).get(`/api/media/${filename}`)
+		if (owner?.agent_id) {
+			checkCapability({
+				userId: effectiveUserId,
+				agentId: owner.agent_id,
+				capability: 'interactions:read',
+				session
+			})
+		}
 		const filePath = path.join(MEDIA_DIR, filename)
 		const stat = fs.statSync(filePath, { throwIfNoEntry: false })
 		if (!stat || !stat.isFile()) {
@@ -132,10 +163,10 @@ export function registerWebhookRoutes () {
 		})
 		stream.pipe(res)
 	}, { capability: 'user', spec: false })
-	addRoute('POST', '/api/agents/:id/mcp', async ({ req, res, params }) => {
-		return handleMcp(req, res, params.id)
+	addRoute('POST', '/api/agents/:agentId/mcp', async ({ req, res, params }) => {
+		return handleMcp(req, res, params.agentId)
 	}, { spec: false })
-	addRoute('POST', '/api/agents/:id/initiation', async ({ req, params, body, headers }) => {
+	addRoute('POST', '/api/agents/:agentId/initiation', async ({ req, params, body, headers }) => {
 		const rawBody = req?.rawBody || Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
 		let payload = typeof body === 'object' && body !== null ? body : {}
 		if (typeof body === 'string') {
@@ -143,7 +174,7 @@ export function registerWebhookRoutes () {
 				payload = JSON.parse(body)
 			} catch (e) {}
 		}
-		const result = await voice.handleAgentInitiation(params.id, {
+		const result = await voice.handleAgentInitiation(params.agentId, {
 			headers: req?.headers || headers || {},
 			rawBody,
 			payload

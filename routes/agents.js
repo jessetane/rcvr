@@ -351,7 +351,7 @@ export function registerAgentRoutes () {
 		}
 		return { redirectUrl }
 	}, {
-		capability: '*',
+		capability: 'mcp:write',
 		summary: 'Initiate MCP OAuth flow',
 		description: 'Initiates OAuth PKCE authorization flow for a third-party MCP server.',
 		parameters: {

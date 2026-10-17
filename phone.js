@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import { parsePhoneNumberWithError } from 'libphonenumber-js'
 import { request } from './util.js'
 
@@ -8,6 +9,27 @@ const {
 const auth = TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN
 	? Buffer.from(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`).toString('base64')
 	: null
+
+export function verifyTwilioSignature (url, params = {}, signature = '', authToken = process.env.TWILIO_AUTH_TOKEN) {
+	if (!authToken) {
+		return !signature
+	}
+	if (!signature || typeof signature !== 'string') return false
+	const sortedKeys = Object.keys(params || {}).sort()
+	let data = url
+	for (const key of sortedKeys) {
+		data += key + (params[key] ?? '')
+	}
+	const expected = crypto.createHmac('sha1', authToken).update(Buffer.from(data, 'utf-8')).digest('base64')
+	try {
+		const bufA = Buffer.from(signature)
+		const bufB = Buffer.from(expected)
+		if (bufA.length !== bufB.length) return false
+		return crypto.timingSafeEqual(bufA, bufB)
+	} catch {
+		return false
+	}
+}
 
 /**
  * Checks if a phone number matches dummy/test patterns (e.g. 555 exchange).
