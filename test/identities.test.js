@@ -4,7 +4,7 @@ import crypto from 'crypto'
 import * as auth from '../api/auth.js'
 import * as agents from '../api/agents.js'
 import * as notes from '../api/notes.js'
-import * as rest from '../rest.js'
+import * as rest from '../router.js'
 import * as sessions from '../api/sessions.js'
 import db, { runMigrations } from '../db.js'
 

@@ -4,7 +4,7 @@ import { Readable } from 'stream'
 import * as auth from '../api/auth.js'
 import * as sessions from '../api/sessions.js'
 import * as agents from '../api/agents.js'
-import * as rest from '../rest.js'
+import * as rest from '../router.js'
 import db, { runMigrations } from '../db.js'
 import { isAllowedRedirectUri, discoverOAuth } from '../oauth.js'
 import {

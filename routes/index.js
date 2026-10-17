@@ -3,8 +3,8 @@ import { registerAgentRoutes } from './agents.js'
 import { registerInteractionRoutes } from './interactions.js'
 import { registerWebhookRoutes } from './webhooks.js'
 
-export function registerRoutes (version, getApiSpec) {
-	registerAuthRoutes(version, getApiSpec)
+export function registerRoutes () {
+	registerAuthRoutes()
 	registerAgentRoutes()
 	registerInteractionRoutes()
 	registerWebhookRoutes()

@@ -4,7 +4,7 @@ import db from '../db.js'
 import * as agents from '../api/agents.js'
 import { activateAgent, provisionAgentPhone } from '../agents.js'
 import * as sessions from '../api/sessions.js'
-import { dispatchApiRequest, getApiSpec } from '../rest.js'
+import { dispatchApiRequest, getApiSpec } from '../router.js'
 import { handleMcp } from '../http.js'
 import { Readable } from 'stream'
 

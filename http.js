@@ -3,10 +3,9 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import ecstatic from 'ecstatic'
 import * as sessions from './api/sessions.js'
-import * as rest from './rest.js'
 import * as agents from './agents.js'
 import { dispatchMcp } from './mcp.js'
-import { matchRoute } from './router.js'
+import { matchRoute, dispatchApiRequest } from './router.js'
 import {
 	escapeHtml,
 	parseCookies,
@@ -263,7 +262,7 @@ async function handleHttpRequest (req, res) {
 			}
 		}
 		try {
-			const result = await rest.dispatchApiRequest({
+			const result = await dispatchApiRequest({
 				method: req.method,
 				url: req.url,
 				body,

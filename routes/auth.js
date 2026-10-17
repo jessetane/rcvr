@@ -1,11 +1,11 @@
-import { addRoute } from '../router.js'
+import { addRoute, getApiSpec, version } from '../router.js'
 import * as auth from '../api/auth.js'
 import * as account from '../api/account.js'
 import * as sessions from '../api/sessions.js'
 import { parseCookies, getBaseUrl } from '../util.js'
 import { getProtectedResourceMetadata, getAuthServerMetadata } from '../oauth.js'
 
-export function registerAuthRoutes (version, getApiSpec) {
+export function registerAuthRoutes () {
 	addRoute('GET', '/api/version', async () => version, {
 		summary: 'Get system version',
 		description: 'Returns the current running version string of the server.'

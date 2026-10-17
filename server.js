@@ -3,7 +3,7 @@ import http from 'http'
 import { WebSocketServer } from 'ws'
 import RpcEngine from 'rpc-engine'
 import db, { runMigrations } from './db.js'
-import * as rest from './rest.js'
+import { getAgentCapabilities } from './router.js'
 import * as agents from './agents.js'
 import * as interactions from './interactions.js'
 import { handleHttpRequest, getSession } from './http.js'
@@ -48,7 +48,7 @@ function notifyWsClients (payload) {
 	const data = typeof payload === 'object' && payload !== null ? payload : (payload ? { agentId: payload } : {})
 	const agentId = data.agentId
 	for (const client of wsClients) {
-		if (agentId && !rest.getAgentCapabilities(client.userId, agentId).length) {
+		if (agentId && !getAgentCapabilities(client.userId, agentId).length) {
 			continue
 		}
 		try {

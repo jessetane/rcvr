@@ -7,7 +7,7 @@ import * as voice from '../voice.js'
 import * as sms from '../sms.js'
 import * as billing from '../billing.js'
 import * as interactions from '../interactions.js'
-import { dispatchApiRequest } from '../rest.js'
+import { dispatchApiRequest } from '../router.js'
 
 test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 	await t.test('short-call shield marks calls < 15s or 0 user turns as billable = 0 but still summarizes', async () => {

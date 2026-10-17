@@ -242,3 +242,6 @@ export {
 	routes,
 	version
 }
+
+import { registerRoutes } from './routes/index.js'
+registerRoutes()

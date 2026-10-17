@@ -1,6 +1,6 @@
 import RpcEngine from 'rpc-engine'
 import { getAppName } from './util.js'
-import * as rest from './rest.js'
+import { dispatchApiRequest, getApiSpec } from './router.js'
 import * as apiInteractions from './api/interactions.js'
 
 export {
@@ -196,7 +196,7 @@ async function dispatchMcp (body, context = {}) {
 						const rawUrl = args.url || ''
 						if (!rawUrl) throw new Error('url is required')
 						const method = (args.method || 'GET').toUpperCase()
-						res = await rest.dispatchApiRequest({
+						res = await dispatchApiRequest({
 							method,
 							url: rawUrl,
 							body: args.body || {},
@@ -228,7 +228,7 @@ async function dispatchMcp (body, context = {}) {
 							{
 								uri,
 								mimeType: 'application/json',
-								text: JSON.stringify(rest.getApiSpec(), null, '\t')
+								text: JSON.stringify(getApiSpec(), null, '\t')
 							}
 						]
 					}
