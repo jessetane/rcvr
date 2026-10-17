@@ -1,9 +1,11 @@
 import crypto from 'crypto'
 import { request, getAppName } from '../util.js'
+import { normalizePhone } from '../phone.js'
+import { VoiceProvider } from './base.js'
 
 export { ElevenLabsProvider }
 
-class ElevenLabsProvider {
+class ElevenLabsProvider extends VoiceProvider {
 	id = 'elevenlabs'
 	sipUri = 'sip:sip.rtc.elevenlabs.io;transport=tcp'
 	apiKeyEnvName = 'ELEVENLABS_API_KEY'
@@ -558,6 +560,42 @@ class ElevenLabsProvider {
 
 	async getCall (callId) {
 		return await this.apiRequest(`https://api.elevenlabs.io/v1/convai/conversations/${callId}`, 'GET')
+	}
+
+	async findActiveCallId (voiceAgentId, callerPhone) {
+		if (!voiceAgentId) return null
+		const recentCalls = await this.listCalls(voiceAgentId)
+		const inProgress = recentCalls?.filter(c => c.status === 'in-progress' || c.status === 'processing') || []
+		for (const c of inProgress) {
+			try {
+				const details = await this.getCall(c.conversation_id)
+				const callPhone = details?.metadata?.phone_call?.external_number || details?.user_id || details?.metadata?.client_data?.dynamic_variables?.system__caller_id || details?.conversation_initiation_client_data?.dynamic_variables?.caller_phone
+				let normCallPhone = callPhone
+				try { normCallPhone = normalizePhone(callPhone) } catch (e) {}
+				if (callerPhone && (callPhone === callerPhone || normCallPhone === callerPhone)) {
+					return c.conversation_id || null
+				}
+			} catch (e) {}
+		}
+		if (inProgress.length === 1 && !callerPhone) {
+			return inProgress[0].conversation_id || null
+		}
+		return null
+	}
+
+	isCallDone (callData) {
+		return callData?.status === 'done' || callData?.status === 'failed'
+	}
+
+	isCallInProgress (callData) {
+		return callData?.status === 'in-progress' || callData?.status === 'processing'
+	}
+
+	formatInitiationResponse (dynamicVariables) {
+		return {
+			type: 'conversation_initiation_client_data',
+			dynamic_variables: dynamicVariables
+		}
 	}
 
 	async createWebCall (agentId) {

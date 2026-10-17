@@ -503,98 +503,33 @@ async function isVoiceCallActive (interaction) {
 		return (Date.now() - startTime) / 1000 <= 600
 	}
 	try {
-		if (provider.id === 'elevenlabs') {
-			if (!convId || convId.startsWith('voice_') || convId.startsWith('web_voice_')) {
-				if (!agent?.voice_agent_id) return false
-				const recentCalls = await provider.listCalls(agent.voice_agent_id)
-				const inProgress = recentCalls?.filter(c => c.status === 'in-progress' || c.status === 'processing') || []
-				let matchedCall = null
-				for (const c of inProgress) {
-					try {
-						const details = await provider.getCall(c.conversation_id)
-						const callPhone = details?.metadata?.phone_call?.external_number || details?.user_id || details?.metadata?.client_data?.dynamic_variables?.system__caller_id || details?.conversation_initiation_client_data?.dynamic_variables?.caller_phone
-						let normCallPhone = callPhone
-						try { normCallPhone = normalizePhone(callPhone) } catch (e) {}
-						if (interaction.caller_phone && (callPhone === interaction.caller_phone || normCallPhone === interaction.caller_phone)) {
-							matchedCall = c
-							break
-						}
-					} catch (e) {}
-				}
-				if (!matchedCall && inProgress.length === 1 && !interaction.caller_phone) {
-					matchedCall = inProgress[0]
-				}
-				if (matchedCall?.conversation_id) {
-					db.prepare(`UPDATE interactions SET conversation_id = ?, updated_at = datetime('now') WHERE id = ?`).run(matchedCall.conversation_id, interaction.id)
-					interaction.conversation_id = matchedCall.conversation_id
-					return true
-				}
-				const parsed = parseDate(interaction.created_at)
-				const startTime = parsed && !isNaN(parsed.getTime()) ? parsed.getTime() : Date.now()
-				if ((Date.now() - startTime) / 1000 > 600) {
-					db.prepare(`UPDATE interactions SET duration_seconds = 0, updated_at = datetime('now') WHERE id = ?`).run(interaction.id)
-					notifyChange({ agentId: interaction.agent_id, interactionId: interaction.id })
-				}
-				return false
+		if (!convId || convId.startsWith('voice_') || convId.startsWith('web_voice_')) {
+			if (!agent?.voice_agent_id) return false
+			const activeId = await provider.findActiveCallId(agent.voice_agent_id, interaction.caller_phone)
+			if (activeId) {
+				db.prepare(`UPDATE interactions SET conversation_id = ?, updated_at = datetime('now') WHERE id = ?`).run(activeId, interaction.id)
+				interaction.conversation_id = activeId
+				return true
 			}
-			const callData = await provider.getCall(convId)
-			const isDone = callData?.status === 'done' || callData?.status === 'failed'
-			if (isDone) {
-				const normalized = provider.normalizePayload(callData)
-				try {
-					await handlePostInteraction(normalized)
-				} catch (err) {
-					console.error('[Voice Recovery] Failed to process missed call:', err)
-				}
-				return false
+			const parsed = parseDate(interaction.created_at)
+			const startTime = parsed && !isNaN(parsed.getTime()) ? parsed.getTime() : Date.now()
+			if ((Date.now() - startTime) / 1000 > 600) {
+				db.prepare(`UPDATE interactions SET duration_seconds = 0, updated_at = datetime('now') WHERE id = ?`).run(interaction.id)
+				notifyChange({ agentId: interaction.agent_id, interactionId: interaction.id })
 			}
-			return callData?.status === 'in-progress' || callData?.status === 'processing'
-		} else if (provider.id === 'retell') {
-			if (!convId || convId.startsWith('voice_') || convId.startsWith('web_voice_')) {
-				if (!agent?.voice_agent_id) return false
-				const recentCalls = await provider.listCalls(agent.voice_agent_id)
-				const inProgress = recentCalls?.filter(c => c.call_status === 'ongoing' || c.call_status === 'registered') || []
-				let matchedCall = null
-				for (const c of inProgress) {
-					try {
-						const callPhone = c.from_number || c.caller_phone || c.retell_llm_dynamic_variables?.caller_phone
-						let normCallPhone = callPhone
-						try { normCallPhone = normalizePhone(callPhone) } catch (e) {}
-						if (interaction.caller_phone && (callPhone === interaction.caller_phone || normCallPhone === interaction.caller_phone)) {
-							matchedCall = c
-							break
-						}
-					} catch (e) {}
-				}
-				if (!matchedCall && inProgress.length === 1 && !interaction.caller_phone) {
-					matchedCall = inProgress[0]
-				}
-				if (matchedCall?.call_id) {
-					db.prepare(`UPDATE interactions SET conversation_id = ?, updated_at = datetime('now') WHERE id = ?`).run(matchedCall.call_id, interaction.id)
-					interaction.conversation_id = matchedCall.call_id
-					return true
-				}
-				const parsed = parseDate(interaction.created_at)
-				const startTime = parsed && !isNaN(parsed.getTime()) ? parsed.getTime() : Date.now()
-				if ((Date.now() - startTime) / 1000 > 600) {
-					db.prepare(`UPDATE interactions SET duration_seconds = 0, updated_at = datetime('now') WHERE id = ?`).run(interaction.id)
-					notifyChange({ agentId: interaction.agent_id, interactionId: interaction.id })
-				}
-				return false
-			}
-			const callData = await provider.getCall(convId)
-			const isDone = callData?.call_status === 'ended' || callData?.call_status === 'error'
-			if (isDone) {
-				const normalized = provider.normalizePayload(callData)
-				try {
-					await handlePostInteraction(normalized)
-				} catch (err) {
-					console.error('[Voice Recovery] Failed to process missed call:', err)
-				}
-				return false
-			}
-			return callData?.call_status === 'ongoing' || callData?.call_status === 'registered'
+			return false
 		}
+		const callData = await provider.getCall(convId)
+		if (provider.isCallDone(callData)) {
+			const normalized = provider.normalizePayload(callData)
+			try {
+				await handlePostInteraction(normalized)
+			} catch (err) {
+				console.error('[Voice Recovery] Failed to process missed call:', err)
+			}
+			return false
+		}
+		return provider.isCallInProgress(callData)
 	} catch (err) {
 		if (!process.env.NODE_TEST_CONTEXT) {
 			console.warn(`[Voice Status Check] Could not verify call status for ${interaction.conversation_id}:`, err.message)
@@ -607,7 +542,6 @@ async function isVoiceCallActive (interaction) {
 		}
 		return false
 	}
-	return false
 }
 
 async function getActiveVoiceInteraction (agentId, callerPhone) {

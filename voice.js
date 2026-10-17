@@ -5,7 +5,7 @@ import { VoiceProvider, ElevenLabsProvider, RetellProvider, getProvider } from '
 import { getFormattedRecentHistory } from './interactions.js'
 import { notifyChange } from './events.js'
 import { list as listNotes, formatNotesPrompt } from './api/notes.js'
-import { getUsage, getTools, getMcpServers, getAgentMcpToken, getEscalationTarget } from './agents.js'
+import { getUsage, getTools, getMcpServers, getAgentMcpToken, getEscalationTarget, enrichAgentTeam } from './agents.js'
 
 export {
 	VoiceProvider,
@@ -132,20 +132,14 @@ async function startWebCall (agentId, { callerPhone = null, userId = null } = {}
 	const provider = getProvider(providerName)
 	let voiceAgentId = agent.voice_agent_id
 	if (!voiceAgentId && process.env[provider.apiKeyEnvName]) {
-		const allMembers = db.prepare(`
-			SELECT at.display_name as name, COALESCE(at.phone, '') as phone, at.email, at.description, at.on_call
-			FROM agent_team at
-			WHERE at.agent_id = ?
-		`).all(agent.id)
+		enrichAgentTeam(agent)
 		let parsedVoiceSettings = {}
 		try {
 			parsedVoiceSettings = typeof agent.voice_settings === 'string' ? JSON.parse(agent.voice_settings) : (agent.voice_settings || {})
 		} catch (e) {}
 		const setupRes = await setupOrMigrateAgent({
 			...agent,
-			voice_settings: parsedVoiceSettings,
-			all_members: allMembers,
-			on_call_members: allMembers.filter(m => m.on_call === 1)
+			voice_settings: parsedVoiceSettings
 		}, providerName)
 		voiceAgentId = setupRes.agentId
 		db.prepare(`UPDATE agents SET voice_agent_id = ?, updated_at = datetime('now') WHERE id = ?`).run(voiceAgentId, agent.id)
@@ -259,27 +253,11 @@ async function handleAgentInitiation (agentId, { headers = {}, rawBody = '', pay
 		payload.dynamic_variables?.system__conversation_id ||
 		payload.dynamic_variables?.system__call_sid ||
 		null
-	if (!convId && providerName === 'elevenlabs' && agent.voice_agent_id) {
+	if (!convId && agent.voice_agent_id) {
 		try {
-			const recentCalls = await provider.listCalls(agent.voice_agent_id)
-			const inProgress = recentCalls?.filter(c => c.status === 'in-progress' || c.status === 'processing') || []
-			for (const c of inProgress) {
-				try {
-					const details = await provider.getCall(c.conversation_id)
-					const callPhone = details?.metadata?.phone_call?.external_number || details?.user_id || details?.metadata?.client_data?.dynamic_variables?.system__caller_id
-					let normCallPhone = callPhone
-					try { normCallPhone = normalizePhone(callPhone) } catch (e) {}
-					if (callerPhone && (callPhone === callerPhone || normCallPhone === callerPhone)) {
-						convId = c.conversation_id
-						break
-					}
-				} catch (e) {}
-			}
-			if (!convId && inProgress.length === 1 && !callerPhone) {
-				convId = inProgress[0].conversation_id
-			}
+			convId = await provider.findActiveCallId(agent.voice_agent_id, callerPhone)
 		} catch (err) {
-			console.warn('[ElevenLabs Initiation] Could not lookup active call ID:', err.message)
+			console.warn('[Voice Initiation] Could not lookup active call ID:', err.message)
 		}
 	}
 	if (!convId) {
@@ -309,21 +287,9 @@ async function handleAgentInitiation (agentId, { headers = {}, rawBody = '', pay
 		caller_phone: callerPhone || '',
 		caller_id: callerPhone || ''
 	}
-	if (providerName === 'elevenlabs') {
-		return {
-			status: 200,
-			data: {
-				type: 'conversation_initiation_client_data',
-				dynamic_variables: dynamicVariables
-			}
-		}
-	}
 	return {
 		status: 200,
-		data: {
-			dynamic_variables: dynamicVariables,
-			retell_llm_dynamic_variables: dynamicVariables
-		}
+		data: provider.formatInitiationResponse(dynamicVariables)
 	}
 }
 

@@ -273,15 +273,7 @@ async function syncInfrastructure () {
 	`).all()
 	for (const agent of agentRows) {
 		try {
-			const allMembers = db.prepare(`
-				SELECT at.display_name as name, COALESCE(ui.identifier, '') as phone, at.email, at.description, at.on_call
-				FROM agent_team at
-				JOIN users u ON at.user_id = u.id
-				LEFT JOIN user_identities ui ON ui.user_id = u.id AND ui.provider = 'phone' AND ui.is_contact = 1
-				WHERE at.agent_id = ?
-			`).all(agent.id)
-			agent.all_members = allMembers
-			agent.on_call_members = allMembers.filter(m => m.on_call === 1)
+			enrichAgentTeam(agent)
 			const providerName = agent.voice_provider || 'elevenlabs'
 			const sipConfig = buildSipConfig(providerName)
 			await setupOrMigrateAgent(agent, providerName, sipConfig)

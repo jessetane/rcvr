@@ -1,8 +1,10 @@
 import crypto from 'crypto'
+import { normalizePhone } from '../phone.js'
+import { VoiceProvider } from './base.js'
 
 export { RetellProvider }
 
-class RetellProvider {
+class RetellProvider extends VoiceProvider {
 	id = 'retell'
 	sipUri = 'sip:sip.retellai.com;transport=tcp'
 	apiKeyEnvName = 'RETELL_API_KEY'
@@ -432,6 +434,41 @@ class RetellProvider {
 
 	async getCall (callId) {
 		return await this.apiRequest(`https://api.retellai.com/v2/get-call/${callId}`, 'GET')
+	}
+
+	async findActiveCallId (voiceAgentId, callerPhone) {
+		if (!voiceAgentId) return null
+		const recentCalls = await this.listCalls(voiceAgentId)
+		const inProgress = recentCalls?.filter(c => c.call_status === 'ongoing' || c.call_status === 'registered') || []
+		for (const c of inProgress) {
+			try {
+				const callPhone = c.from_number || c.caller_phone || c.retell_llm_dynamic_variables?.caller_phone
+				let normCallPhone = callPhone
+				try { normCallPhone = normalizePhone(callPhone) } catch (e) {}
+				if (callerPhone && (callPhone === callerPhone || normCallPhone === callerPhone)) {
+					return c.call_id || null
+				}
+			} catch (e) {}
+		}
+		if (inProgress.length === 1 && !callerPhone) {
+			return inProgress[0].call_id || null
+		}
+		return null
+	}
+
+	isCallDone (callData) {
+		return callData?.call_status === 'ended' || callData?.call_status === 'error'
+	}
+
+	isCallInProgress (callData) {
+		return callData?.call_status === 'ongoing' || callData?.call_status === 'registered'
+	}
+
+	formatInitiationResponse (dynamicVariables) {
+		return {
+			dynamic_variables: dynamicVariables,
+			retell_llm_dynamic_variables: dynamicVariables
+		}
 	}
 
 	async createWebCall (agentId, options = {}) {
