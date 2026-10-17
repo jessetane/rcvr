@@ -3,17 +3,19 @@ import http from 'http'
 import { WebSocketServer } from 'ws'
 import RpcEngine from 'rpc-engine'
 import db, { runMigrations } from './db.js'
-import { getAgentCapabilities } from './router.js'
 import * as agents from './agents.js'
 import * as interactions from './interactions.js'
+import { cleanExpiredSessions } from './api/sessions.js'
 import { handleHttpRequest, getSession } from './http.js'
 import { onChange } from './events.js'
 
 await runMigrations()
+cleanExpiredSessions()
+setInterval(cleanExpiredSessions, 10 * 60 * 1000).unref()
 await interactions.reconcilePendingSummaries().catch(e => console.error('[Reconcile Startup Error]', e))
-setInterval(() => interactions.reconcilePendingSummaries().catch(e => console.error('[Reconcile Interval Error]', e)), 5 * 60 * 1000)
+setInterval(() => interactions.reconcilePendingSummaries().catch(e => console.error('[Reconcile Interval Error]', e)), 5 * 60 * 1000).unref()
 await agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Startup Error]', e))
-setInterval(() => agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Interval Error]', e)), 60 * 60 * 1000)
+setInterval(() => agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Interval Error]', e)), 60 * 60 * 1000).unref()
 
 const PORT = process.env.PORT || 8080
 const server = http.createServer(handleHttpRequest)
@@ -45,10 +47,16 @@ wsServer.on('connection', async (socket, req) => {
 })
 
 function notifyWsClients (payload) {
+	if (wsClients.length === 0) return
 	const data = typeof payload === 'object' && payload !== null ? payload : (payload ? { agentId: payload } : {})
 	const agentId = data.agentId
+	let authorizedUsers = null
+	if (agentId) {
+		const rows = db.prepare('SELECT user_id FROM agent_team WHERE agent_id = ?').all(agentId)
+		authorizedUsers = new Set(rows.map(r => r.user_id))
+	}
 	for (const client of wsClients) {
-		if (agentId && !getAgentCapabilities(client.userId, agentId).length) {
+		if (authorizedUsers && !authorizedUsers.has(client.userId)) {
 			continue
 		}
 		try {

@@ -531,6 +531,17 @@ async function recordBillableUsage (agentId, interactionId) {
 	}
 }
 
+const mcpToolsCache = new Map()
+const MCP_TOOLS_TTL_MS = 60 * 1000
+
+function invalidateMcpToolsCache (agentId) {
+	if (agentId) {
+		mcpToolsCache.delete(agentId)
+	} else {
+		mcpToolsCache.clear()
+	}
+}
+
 function listMcpServers (agentId) {
 	return db.prepare(`
 		SELECT id, agent_id, name, url, token, created_at
@@ -541,6 +552,7 @@ function listMcpServers (agentId) {
 }
 
 function addMcpServer (agentId, { url, token = '', name = null }) {
+	invalidateMcpToolsCache(agentId)
 	let serverName = name
 	if (!serverName) {
 		try {
@@ -563,6 +575,7 @@ function addMcpServer (agentId, { url, token = '', name = null }) {
 }
 
 function removeMcpServer (agentId, serverId) {
+	invalidateMcpToolsCache(agentId)
 	db.prepare(`DELETE FROM agent_mcp_servers WHERE id = ? AND agent_id = ?`).run(serverId, agentId)
 	return true
 }
@@ -588,7 +601,13 @@ function getMcpServers (agentId) {
 	return servers
 }
 
-async function getTools (agentId) {
+async function getTools (agentId, { forceRefresh = false } = {}) {
+	if (!forceRefresh && agentId && mcpToolsCache.has(agentId)) {
+		const cached = mcpToolsCache.get(agentId)
+		if (Date.now() - cached.time < MCP_TOOLS_TTL_MS) {
+			return cached.tools
+		}
+	}
 	const servers = getMcpServers(agentId)
 	const toolMap = {}
 	const builtins = getPrincipalTools({ agentId })
@@ -623,6 +642,9 @@ async function getTools (agentId) {
 				token: server.token
 			}
 		}
+	}
+	if (agentId) {
+		mcpToolsCache.set(agentId, { time: Date.now(), tools: toolMap })
 	}
 	return toolMap
 }

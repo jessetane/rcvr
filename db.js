@@ -12,8 +12,6 @@ db.pragma('busy_timeout = 5000')
 db.pragma('journal_mode = WAL')
 db.pragma('foreign_keys = ON')
 
-db.exec(`DROP TABLE IF EXISTS verifications`)
-
 db.exec(`
 	CREATE TABLE IF NOT EXISTS migrations (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -60,7 +58,6 @@ db.exec(`
 		created_at              TEXT NOT NULL DEFAULT (datetime('now'))
 	)
 `)
-db.exec(`UPDATE users SET display_name = '' WHERE display_name IS NULL`)
 
 db.exec(`
 	CREATE TABLE IF NOT EXISTS user_identities (
@@ -94,6 +91,8 @@ db.exec(`
 		expires_at              TEXT,
 		created_at              TEXT NOT NULL DEFAULT (datetime('now'))
 	);
+	CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id, type);
+	CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
 `)
 
 db.exec(`
@@ -145,6 +144,7 @@ db.exec(`
 
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_created_at ON interactions (created_at DESC)`)
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_billing ON interactions (agent_id, billable, created_at)`)
+db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_agent_caller ON interactions (agent_id, caller_phone, created_at DESC)`)
 
 db.exec(`
 	CREATE TABLE IF NOT EXISTS interaction_messages (
@@ -165,6 +165,7 @@ db.exec(`
 `)
 
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interaction_messages_order ON interaction_messages (interaction_id, time_offset_seconds ASC, created_at ASC)`)
+db.exec(`CREATE INDEX IF NOT EXISTS idx_interaction_messages_media ON interaction_messages (media_url) WHERE media_url IS NOT NULL`)
 
 db.exec(`
 	CREATE TABLE IF NOT EXISTS agent_mcp_servers (

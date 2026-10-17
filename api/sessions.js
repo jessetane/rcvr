@@ -53,7 +53,6 @@ function cleanExpiredSessions () {
 
 function getSession (sessionId, { ip = null, userAgent = null, isBearer = false } = {}) {
 	if (!sessionId) return null
-	cleanExpiredSessions()
 	const session = db.prepare(`
 		SELECT s.*, u.display_name, u.required_factors
 		FROM sessions s
@@ -62,13 +61,17 @@ function getSession (sessionId, { ip = null, userAgent = null, isBearer = false 
 	`).get(sessionId)
 	if (!session) return null
 	if (ip !== null || userAgent !== null || isBearer) {
-		db.prepare(`
-			UPDATE sessions
-			SET last_active_at = datetime('now'),
-				ip = COALESCE(?, ip),
-				user_agent = COALESCE(?, user_agent)
-			WHERE id = ?
-		`).run(ip || null, userAgent || null, session.id)
+		const lastActiveMs = session.last_active_at ? new Date(session.last_active_at + 'Z').getTime() : 0
+		const shouldTouch = !lastActiveMs || isNaN(lastActiveMs) || (Date.now() - lastActiveMs > 60000) || (ip && ip !== session.ip) || (userAgent && userAgent !== session.user_agent)
+		if (shouldTouch) {
+			db.prepare(`
+				UPDATE sessions
+				SET last_active_at = datetime('now'),
+					ip = COALESCE(?, ip),
+					user_agent = COALESCE(?, user_agent)
+				WHERE id = ?
+			`).run(ip || null, userAgent || null, session.id)
+		}
 		if (ip) session.ip = ip
 		if (userAgent) session.user_agent = userAgent
 		if (isBearer) session.is_mcp = true
@@ -97,7 +100,6 @@ function listSessions (userId, currentSessionId) {
 		err.status = 401
 		throw err
 	}
-	cleanExpiredSessions()
 	const sessions = db.prepare(`
 		SELECT id, type, name, client_id, created_at, expires_at, last_active_at, user_agent, ip, verified_identities
 		FROM sessions

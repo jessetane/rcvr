@@ -35,8 +35,8 @@ export async function up (db) {
 			period_start = COALESCE(period_start, datetime('now')),
 			period_end = COALESCE(period_end, datetime('now', '+365 days')),
 			allow_overages = COALESCE(allow_overages, 0)
-		WHERE phone IS NOT NULL AND trim(phone) != '' AND (status IS NULL OR status = 'draft')
+		WHERE phone IS NOT NULL AND trim(phone) != '' AND (status IS NULL OR status = 'draft' OR status = 'sandbox')
 	`)
-	db.exec(`UPDATE agents SET status = 'draft', plan = COALESCE(plan, 'starter'), allow_overages = COALESCE(allow_overages, 0) WHERE status IS NULL OR plan IS NULL OR allow_overages IS NULL`)
+	db.exec(`UPDATE agents SET status = 'sandbox', plan = COALESCE(plan, 'starter'), allow_overages = COALESCE(allow_overages, 0) WHERE status IS NULL OR status = 'draft' OR plan IS NULL OR allow_overages IS NULL`)
 	db.exec(`UPDATE interactions SET billable = 1 WHERE billable IS NULL`)
 }
