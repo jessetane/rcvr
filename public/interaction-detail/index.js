@@ -167,7 +167,6 @@ class InteractionDetail extends HTMLElement {
 		let transcriptItems = []
 		let lastMsgTime = null
 		let currentToolCluster = null
-
 		function flushToolCluster () {
 			if (!currentToolCluster || currentToolCluster.length === 0) return
 			const clustersByOffset = new Map()
@@ -190,7 +189,6 @@ class InteractionDetail extends HTMLElement {
 			})
 			currentToolCluster = null
 		}
-
 		for (const m of rawMessages) {
 			const parsedTime = parseDate(m.created_at)
 			const msgTime = parsedTime && !isNaN(parsedTime.getTime()) ? parsedTime.getTime() : null
@@ -205,7 +203,6 @@ class InteractionDetail extends HTMLElement {
 				}
 				lastMsgTime = msgTime
 			}
-
 			if (m.type === 'tool_call' || m.channel === 'tool') {
 				const preview = m.tool_name || m.name || 'Tool'
 				const detailParts = []

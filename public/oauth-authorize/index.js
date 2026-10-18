@@ -6,7 +6,6 @@ class OAuthAuthorize extends HTMLElement {
 		this.prep = null
 		this.error = null
 		this.busy = false
-
 		this.innerHTML = `
 			<div class="auth-card">
 				<div id="oauth-loading" class="column centerY centerX">
@@ -40,7 +39,6 @@ class OAuthAuthorize extends HTMLElement {
 				</div>
 			</div>
 		`
-
 		this.querySelector('#consent-form').addEventListener('submit', this.handleConsentSubmit)
 		this.prepare()
 	}

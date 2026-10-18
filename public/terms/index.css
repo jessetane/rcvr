@@ -1,3 +1,5 @@
+x-app > x-terms > .column,
+x-app > x-privacy > .column,
 x-terms > .column,
 x-privacy > .column {
 	max-width: var(--form-max-width);

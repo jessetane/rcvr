@@ -221,6 +221,15 @@ label {
 	color: var(--text-muted);
 }
 
+label.row,
+.option {
+	text-transform: none;
+	letter-spacing: normal;
+	font-size: 0.9375rem;
+	font-weight: 400;
+	color: var(--text);
+}
+
 label[for],
 .pointer {
 	cursor: pointer;
@@ -251,6 +260,20 @@ textarea {
 .option.hover,
 .option[selected] {
 	background-color: var(--option-hover-bg);
+}
+
+x-agent-new .settings-section {
+	max-width: var(--form-max-width);
+}
+
+x-agent-new #preview-prompt {
+	white-space: pre-wrap;
+	word-break: break-word;
+	max-height: 180px;
+	overflow-y: auto;
+	margin: 0.5rem 0 0;
+	font-family: var(--font-mono);
+	font-size: 0.8125rem;
 }
 
 select {

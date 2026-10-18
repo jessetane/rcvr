@@ -11,12 +11,10 @@ class AuthConfirm extends HTMLElement {
 		this.approved = false
 		this.resultMsg = null
 		this.resultTitle = null
-
 		if (!this.token) {
 			window.location.href = '/login'
 			return
 		}
-
 		this.innerHTML = `
 			<div class="auth-card">
 				<div id="auth-loading" class="column centerY centerX">
@@ -47,7 +45,6 @@ class AuthConfirm extends HTMLElement {
 				</div>
 			</div>
 		`
-
 		this.querySelector('#approve-btn').addEventListener('click', this.handleApprove)
 		this.loadInspection()
 	}
@@ -80,26 +77,22 @@ class AuthConfirm extends HTMLElement {
 		const title = isLink ? (willMerge ? 'Merge Account & Link Email' : 'Link Email to Account') : 'Approve Sign-in'
 		const userLabel = isLink ? (targetUser?.display_name ? `${targetUser.display_name} (${targetUser.identifier || targetUser.id})` : (targetUser?.identifier || targetUser?.id || 'Your Account')) : (device || 'Unknown Device')
 		const btnText = isLink ? (willMerge ? 'Approve & Merge Accounts' : 'Link Email') : 'Approve Sign-in'
-
 		this.querySelector('#auth-loading').classList.add('hidden')
 		this.querySelector('#auth-content').classList.remove('hidden')
 		this.querySelector('#auth-title').textContent = title
 		this.querySelector('#auth-byline').innerHTML = isLink ? `Link email <strong>${escapeHtml(email)}</strong> to your account` : `Sign-in requested for <strong>${escapeHtml(email)}</strong>`
 		this.querySelector('#user-label-name').textContent = isLink ? 'Account:' : 'Requesting Device:'
 		this.querySelector('#user-label-val').textContent = userLabel
-
 		if (!isLink && ip) {
 			this.querySelector('#ip-box').classList.remove('hidden')
 			this.querySelector('#ip-val').textContent = ip
 		} else {
 			this.querySelector('#ip-box').classList.add('hidden')
 		}
-
 		const warnText = willMerge
 			? 'This email is associated with an existing account. Approving will merge all agents, settings, and sessions into your current account.'
 			: `Only approve this request if you initiated it.${isLink ? ' This will add this email as a verified sign-in method.' : ' Approving will immediately sign in the requesting device.'}`
 		this.querySelector('#warning-text').textContent = warnText
-
 		const approveBtn = this.querySelector('#approve-btn')
 		approveBtn.textContent = btnText
 	}
@@ -118,7 +111,6 @@ class AuthConfirm extends HTMLElement {
 			})
 			const data = await res.json()
 			if (!res.ok) throw new Error(data.error || 'Failed to approve request')
-
 			const isLink = Boolean(this.inspection?.isLink)
 			if (isLink && data.requiresMfa && data.session_id) {
 				window.location.href = `/login/verify?session_id=${encodeURIComponent(data.session_id)}`
@@ -128,7 +120,6 @@ class AuthConfirm extends HTMLElement {
 				window.location.href = this.returnTo
 				return
 			}
-
 			this.querySelector('#auth-actions').classList.add('hidden')
 			const resultEl = this.querySelector('#auth-result')
 			resultEl.classList.remove('hidden')
