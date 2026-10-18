@@ -7,9 +7,8 @@ class AgentTeam extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `
 			<div class="column narrow top">
-				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
 				<x-agent-nav></x-agent-nav>
-				<div class="row spread centerY">
+				<div id="team-header" class="row spread centerY">
 					<h1 id=title>Team</h1>
 					<button id="add-member" class="positive short">Add Member</button>
 				</div>
@@ -45,16 +44,14 @@ class AgentTeam extends HTMLElement {
 
 	render = () => {
 		const agentId = this.currentAgentId
-		const agentKey = `agent/${agentId}`
 		const membersKey = `members/${agentId}`
-		const data = state.data.load([agentKey, membersKey, 'account'], this)
+		const data = state.data.load([membersKey, 'account'], this)
 		const { account } = data
 		if (!account?.loading && !account?.error && !account?.value) {
 			state.url.push('/', true)
 			return
 		}
 		const user = account?.value?.user
-		const agent = data[agentKey]?.value
 		const members = data[membersKey]?.value || []
 		const myMembership = members.find(m => m.id === user?.id)
 		const isTeam = myMembership?.role === 'admin' || myMembership?.role === 'staff'
@@ -65,8 +62,6 @@ class AgentTeam extends HTMLElement {
 		const isAdmin = myMembership?.role === 'admin'
 		const myUserId = user?.id
 		hb(this, {
-			'#agent-name': agent?.name,
-			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
 			'#add-member': { $class: { hidden: !isAdmin } },
 			'#index': {
 				$list: {

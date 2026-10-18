@@ -29,7 +29,6 @@ class AgentNotes extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `
 			<div class="column narrow top">
-				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
 				<x-agent-nav></x-agent-nav>
 				<h1 id=title>Notes</h1>
 				<form id="creation-card" class="column">
@@ -212,10 +211,9 @@ class AgentNotes extends HTMLElement {
 
 	render = () => {
 		const agentId = this.agentId || state.params.agentId
-		const agentKey = `agent/${agentId}`
 		const notesKey = `notes/${agentId}`
 		const membersKey = `members/${agentId}`
-		const data = state.data.load([agentKey, notesKey, membersKey, 'account'], this)
+		const data = state.data.load([notesKey, membersKey, 'account'], this)
 		const { account } = data
 		if (!account?.loading && !account?.error && !account?.value) {
 			state.url.push('/', true)
@@ -229,11 +227,8 @@ class AgentNotes extends HTMLElement {
 			state.url.push(myMembership ? `/agents/${agentId}` : '/agents', true)
 			return
 		}
-		const agent = data[agentKey]?.value
 		const notes = data[notesKey]?.value || []
 		hb(this, {
-			'#agent-name': agent?.name,
-			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
 			'#add-note': { $attr: { disabled: this.busy || null } },
 			'#empty-notes': { $class: { hidden: notes.length > 0 || data[notesKey]?.loading } },
 			'#index': {

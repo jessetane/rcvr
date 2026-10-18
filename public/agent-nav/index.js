@@ -9,9 +9,10 @@ class AgentNav extends HTMLElement {
 			<div id=breadcrumb class="row tight centerY small">
 				<a id=agents-back href=/agents>← All Agents</a>
 			</div>
-			<div id=switchboard class="row wrap centerY">
+			<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
+			<div id=switchboard class="row wrap">
 				<a id=phone></a>
-				<div id=tabs class="row wrap centerY">
+				<div id=tabs class="row wrap">
 					<a id=interactions-link>Interactions</a>
 					<a id=team-link>Team</a>
 					<a id=notes-link>Notes</a>
@@ -83,6 +84,8 @@ class AgentNav extends HTMLElement {
 		const isPlan = pathname === `/agents/${agentId}/plan`
 		const isInteractions = !isTeam && !isNotes && !isSettings && !isPlan
 		hb(this, {
+			'#agent-name': agent?.name || 'Agent',
+			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
 			'#phone': {
 				$class: {
 					bold: isTestOpen,

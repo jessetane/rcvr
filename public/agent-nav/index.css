@@ -1,13 +1,9 @@
 x-agent-nav {
 	display: flex;
 	flex-direction: column;
-	gap: 0.75rem;
+	gap: 0.65rem;
 	width: 100%;
 	margin-bottom: 0.5rem;
-}
-
-x-agent-nav #breadcrumb {
-	order: -2;
 }
 
 x-agent-nav #agents-back {
@@ -24,26 +20,25 @@ x-agent-nav #agents-back:hover {
 	color: var(--text-strong);
 }
 
-#agent-link {
+x-agent-nav #agent-link {
 	text-decoration: none;
 	color: var(--text-strong);
-	margin-bottom: -0.25rem;
 }
 
-#agent-link #agent-name {
+x-agent-nav #agent-link #agent-name {
 	font-size: 1.35rem;
 	font-weight: 600;
 	letter-spacing: -0.02em;
 	color: var(--text-strong);
 }
 
-#agent-link:hover #agent-name {
+x-agent-nav #agent-link:hover #agent-name {
 	color: var(--text-2);
 }
 
 x-agent-nav #switchboard {
 	display: flex;
-	flex-wrap: wrap;
+	flex-direction: column;
 	align-items: stretch;
 	gap: 0;
 	border: 1px solid var(--border);
@@ -62,9 +57,20 @@ x-agent-nav #phone {
 	font-weight: 500;
 	color: var(--text-strong);
 	text-decoration: none;
-	border-right: 1px solid var(--border);
+	border-bottom: 1px solid var(--border);
 	background-color: var(--bg-2);
 	transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+@media (min-width: 640px) {
+	x-agent-nav #switchboard {
+		flex-direction: row;
+		flex-wrap: wrap;
+	}
+	x-agent-nav #phone {
+		border-bottom: none;
+		border-right: 1px solid var(--border);
+	}
 }
 
 x-agent-nav #phone::before {
@@ -93,7 +99,13 @@ x-agent-nav #phone::after {
 	border: 1px solid var(--border);
 	background-color: var(--bg-1);
 	color: var(--text-2);
-	margin-left: 0.15rem;
+	margin-left: auto;
+}
+
+@media (min-width: 640px) {
+	x-agent-nav #phone::after {
+		margin-left: 0.15rem;
+	}
 }
 
 x-agent-nav #phone:hover {

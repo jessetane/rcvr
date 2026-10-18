@@ -6,7 +6,6 @@ class InteractionSingle extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `
 			<div class="column top narrow">
-				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
 				<x-agent-nav></x-agent-nav>
 				<div class="row spread centerY wrap tight">
 					<h1 id=title>Interaction detail</h1>
@@ -42,10 +41,7 @@ class InteractionSingle extends HTMLElement {
 			state.url.push('/agents', true)
 			return
 		}
-		const agent = data[agentKey]?.value
 		hb(this, {
-			'#agent-name': agent?.name || 'Agent',
-			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
 			'#back-to-interactions': { $attr: { href: `/agents/${agentId}` } }
 		})
 		this.detail.render()

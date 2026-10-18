@@ -12,7 +12,6 @@ class InteractionsIndex extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `
 			<div id="list-view" class="column top">
-				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
 				<x-agent-nav></x-agent-nav>
 				<h1 id=title>Interactions</h1>
 				<div id=controls class="row tightX wrap">
@@ -187,8 +186,6 @@ class InteractionsIndex extends HTMLElement {
 			const db = parseDate(b.created_at)?.getTime() || 0
 			return sort === 'newest' ? db - da : da - db
 		})
-		const phone = agent?.phone || ''
-		const agentName = agent?.name || 'Agent'
 		let schema = {}
 		try {
 			schema = agent?.schema ? JSON.parse(agent.schema) : {}
@@ -207,8 +204,6 @@ class InteractionsIndex extends HTMLElement {
 				fallback: schemaVal.fallback
 			}))
 		hb(this, {
-			'#agent-name': agentName,
-			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
 			'#filter-channel': { $prop: { value: channel } },
 			'#filter-assignment': { $prop: { value: assignment } },
 			'#filter-status': { $prop: { value: status } },

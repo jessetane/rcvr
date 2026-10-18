@@ -7,7 +7,6 @@ class AgentPlan extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `
 			<div class="column top">
-				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
 				<x-agent-nav></x-agent-nav>
 				<h1 id="title">Plan</h1>
 				<div id="billing-section" class="settings-section column">
@@ -209,8 +208,6 @@ class AgentPlan extends HTMLElement {
 			periodText = 'Sandbox mode — activate with a real phone number anytime.'
 		}
 		hb(this, {
-			'#agent-name': agent?.name,
-			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
 			'#billing-plan-badge': {
 				$text: agent?.plan ? agent.plan.toUpperCase() : 'STARTER'
 			},

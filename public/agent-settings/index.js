@@ -110,7 +110,6 @@ class AgentSettings extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `
 			<div class="column top">
-				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
 				<x-agent-nav></x-agent-nav>
 				<h1 id="title">Settings</h1>
 				<form id="settings-form" class="settings-section">
@@ -435,8 +434,6 @@ class AgentSettings extends HTMLElement {
 		}
 		const voiceSpeedVal = agent?.voice_speed ?? 0.0
 		hb(this, {
-			'#agent-name': agent?.name,
-			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
 			'#name': { $prop: { value: agent?.name || '' } },
 			'#description': { $prop: { value: agent?.description || '' } },
 			'#phone': { $prop: { value: agent?.phone || '' } },
