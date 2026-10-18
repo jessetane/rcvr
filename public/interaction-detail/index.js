@@ -28,22 +28,22 @@ class InteractionDetail extends HTMLElement {
 					<select id="claim-select" class="small"></select>
 					<button id="resolve-toggle" class="small hidden"></button>
 					<button id="nudge" class="small hidden">Nudge</button>
-					<button id="delete" class="small negative" style=margin-right:auto;>Delete</button>
+					<button id="delete" class="small negative">Delete</button>
 				</div>
 			</div>
 			<div id="detail-rows" class="column">
 				<div id="row-notes" class=detail-row>
 					<label for="internal-notes">Internal Notes</label>
 					<textarea id="internal-notes" rows=3></textarea>
-					<button id="save-notes" class="small" style=align-self:flex-start;margin-top:0.25rem;>Save Notes</button>
+					<button id="save-notes" class="small align-start">Save Notes</button>
 				</div>
 				<div id="dynamic-rows" class="row wrap"></div>
 			</div>
 			<div class="transcript-section">
 				<div id=transcript-wrapper class="column">
-					<div id=header class="row spread">
-						<span class="role agent">Agent</span>
-						<span class="role user">User</span>
+					<div id=header class="row spread centerY">
+						<span class="role agent">Transcript</span>
+						<span class="role user">Agent &bull; Caller</span>
 					</div>
 					<div id="transcript" class="column tight"></div>
 				</div>
@@ -180,7 +180,7 @@ class InteractionDetail extends HTMLElement {
 				const isParallel = tools.length > 1
 				for (const t of tools) {
 					t.isParallel = isParallel
-					t.batchLabel = isParallel ? '||' : ''
+					t.batchLabel = isParallel ? 'Parallel' : ''
 				}
 			}
 			transcriptItems.push({
@@ -233,7 +233,8 @@ class InteractionDetail extends HTMLElement {
 					type: m.type || 'text',
 					role: m.role || 'agent',
 					channel: (m.channel || 'voice').toLowerCase(),
-					text: isVoiceCallSms ? `💬 ${rawText}` : rawText,
+					isVoiceCallSms,
+					text: rawText,
 					media_url: m.media_url || null,
 					media_type: m.media_type || null
 				})
@@ -266,7 +267,7 @@ class InteractionDetail extends HTMLElement {
 				}
 			})
 		hb(this, {
-			'#meta': { $prop: { interaction, members, schema, editable: true }},
+			'#meta': { $prop: { interaction, members, schema, editable: true } },
 			'#claim-select': {
 				$list: {
 					key: 'id',
@@ -292,12 +293,13 @@ class InteractionDetail extends HTMLElement {
 				}
 			},
 			'#row-notes': {
-				$class: { hidden: true },
+				$class: { hidden: true }
 			},
 			'#internal-notes': {
-				$prop: { value: interaction.internal_notes || '' },
+				$prop: { value: interaction.internal_notes || '' }
 			},
 			'#dynamic-rows': {
+				$class: { hidden: dynamicFields.length === 0 },
 				$list: {
 					key: 'key',
 					items: dynamicFields,
@@ -328,6 +330,10 @@ class InteractionDetail extends HTMLElement {
 						return hb(`
 							<div class=message>
 								<div class=bubble>
+									<div class="msg-header row centerY tight">
+										<span class=msg-role></span>
+										<span class="badge sms caps msg-sms-tag hidden">SMS</span>
+									</div>
 									<a class="media-link hidden" target="_blank" rel="noopener">
 										<img class="media-img" />
 									</a>
@@ -349,6 +355,7 @@ class InteractionDetail extends HTMLElement {
 									createElement: () => hb(`
 										<div class="tool pill has-result">
 											<div class="pill-header row centerY tight">
+												<span class="tool-label">Tool</span>
 												<span class=content></span>
 												<span class="tool-batch-badge small muted hidden"></span>
 											</div>
@@ -361,7 +368,7 @@ class InteractionDetail extends HTMLElement {
 												'has-result': !!tool.tool_details,
 												'is-parallel': !!tool.isParallel
 											},
-											'.content': { $text: `🔧 ${tool.preview}` },
+											'.content': { $text: tool.preview },
 											'.tool-batch-badge': {
 												$class: { hidden: !tool.batchLabel },
 												$text: tool.batchLabel || ''
@@ -375,12 +382,19 @@ class InteractionDetail extends HTMLElement {
 						}
 						const isImage = item.type === 'image' || !!item.media_url
 						const isSms = item.channel === 'sms'
+						const isUser = item.role === 'user'
 						hb(el, {
 							$class: {
-								agent: item.role === 'agent',
-								user: item.role === 'user',
+								agent: !isUser,
+								user: isUser,
 								'is-sms': isSms,
 								'has-media': isImage
+							},
+							'.msg-role': {
+								$text: isUser ? 'Caller' : 'Agent'
+							},
+							'.msg-sms-tag': {
+								$class: { hidden: !item.isVoiceCallSms }
 							},
 							'.media-link': {
 								$class: { hidden: !item.media_url },
@@ -400,7 +414,6 @@ class InteractionDetail extends HTMLElement {
 				}
 			}
 		})
-
 	}
 
 	editField (key, schema, currentValue) {

@@ -15,15 +15,15 @@ class InteractionsIndex extends HTMLElement {
 				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
 				<x-agent-nav></x-agent-nav>
 				<h1 id=title>Interactions</h1>
-				<div id=controls class="row tightX">
-					<div id="search-wrapper" class="row wrap tight small muted centerY">
-						<div class="column tight centerY">
+				<div id=controls class="row tightX wrap">
+					<div id="search-wrapper" class="row wrap tight small muted">
+						<div class="field tight">
 							<label for="search">Search</label>
 							<input type="text" id="search" placeholder="Search interactions..." autocomplete=off class=small>
 						</div>
 					</div>
-					<div id="filters" class="row wrap tight small muted centerY">
-						<div class="column tight centerY">
+					<div id="filters" class="row wrap tight small muted">
+						<div class="field tight">
 							<label for="filter-channel">Channel</label>
 							<select id="filter-channel" class="small">
 								<option value="all">All</option>
@@ -31,7 +31,7 @@ class InteractionsIndex extends HTMLElement {
 								<option value="sms">SMS</option>
 							</select>
 						</div>
-						<div class="column tight centerY">
+						<div class="field tight">
 							<label for="filter-assignment">Assignment</label>
 							<select id="filter-assignment" class="small">
 								<option value="all">All</option>
@@ -39,7 +39,7 @@ class InteractionsIndex extends HTMLElement {
 								<option value="unassigned">Unassigned</option>
 							</select>
 						</div>
-						<div class="column tight centerY">
+						<div class="field tight">
 							<label for="filter-status">Status</label>
 							<select id="filter-status" class="small">
 								<option value="all">All</option>
@@ -47,7 +47,7 @@ class InteractionsIndex extends HTMLElement {
 								<option value="resolved">Resolved</option>
 							</select>
 						</div>
-						<div class="column tight centerY">
+						<div class="field tight">
 							<label for="sort">Sort</label>
 							<select id="sort" class="small">
 								<option value="newest">Newest</option>

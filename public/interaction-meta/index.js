@@ -41,7 +41,7 @@ class InteractionMeta extends HTMLElement {
 				<div id=left class="row wrap centerY tightY">
 					<div id=category class="category caps bold"></div>
 					<a id=caller class=pre></a>
-					<a id=permalink>🔗</a>
+					<a id=permalink title="Open Permalink">Permalink ↗</a>
 					<div id=status class="row tight centerY">
 						<div id=test class="badge test caps" title="Test Interaction">Test</div>
 						<div id=channel class="badge caps" title="Channel"></div>
