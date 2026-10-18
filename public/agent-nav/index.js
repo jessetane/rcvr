@@ -6,13 +6,18 @@ import '../agent-test/index.js'
 class AgentNav extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `
-			<div class="row wrap centerY">
+			<div id=breadcrumb class="row tight centerY small">
+				<a id=agents-back href=/agents>← All Agents</a>
+			</div>
+			<div id=switchboard class="row wrap centerY">
 				<a id=phone></a>
-				<a id=interactions-link>Interactions</a>
-				<a id=team-link>Team</a>
-				<a id=notes-link>Notes</a>
-				<a id=settings-link>Settings</a>
-				<a id=plan-link>Plan</a>
+				<div id=tabs class="row wrap centerY">
+					<a id=interactions-link>Interactions</a>
+					<a id=team-link>Team</a>
+					<a id=notes-link>Notes</a>
+					<a id=settings-link>Settings</a>
+					<a id=plan-link>Plan</a>
+				</div>
 			</div>
 		`
 		this.querySelector('#phone').addEventListener('click', this.onPhoneClick)
@@ -70,6 +75,7 @@ class AgentNav extends HTMLElement {
 		const myMembership = members.find(m => m.id === account?.user?.id)
 		const isAdmin = myMembership?.role === 'admin'
 		const isStaff = myMembership?.role === 'staff'
+		const isLive = Boolean(agent?.phone && agent?.status !== 'sandbox' && agent?.status !== 'canceled')
 		const phone = agent?.phone ? fmtPhone(agent.phone) : '(555) 000-0000'
 		const isTeam = pathname === `/agents/${agentId}/team`
 		const isNotes = pathname === `/agents/${agentId}/notes`
@@ -78,8 +84,15 @@ class AgentNav extends HTMLElement {
 		const isInteractions = !isTeam && !isNotes && !isSettings && !isPlan
 		hb(this, {
 			'#phone': {
-				$class: { bold: isTestOpen },
-				$attr: { href: `${pathname}?test=1` },
+				$class: {
+					bold: isTestOpen,
+					live: isLive,
+					sandbox: !isLive
+				},
+				$attr: {
+					href: `${pathname}?test=1`,
+					title: 'Open Phone & Test Console'
+				},
 				$text: phone
 			},
 			'#interactions-link': {

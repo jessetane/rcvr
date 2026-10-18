@@ -1,11 +1,12 @@
 x-footer {
 	display: block;
 	width: 100%;
-	font-size: 0.9rem;
+	font-size: 0.8125rem;
+	margin-top: auto;
 }
 
 x-footer #outer {
-	max-width: 960px;
+	max-width: var(--grid-max-width);
 	padding: 1.5rem;
 	padding-top: 0;
 	margin-left: auto;
@@ -14,13 +15,12 @@ x-footer #outer {
 
 x-footer #inner {
 	border-top: 1px solid var(--border);
-	padding: 1rem;
+	padding: 1.25rem 0;
 }
 
-@media (min-width:768px) {
+@media (min-width: 768px) {
 	x-footer #inner {
-		padding: 2rem;
-		padding-top: 1.5rem;
+		padding: 1.5rem 0;
 	}
 }
 
@@ -30,10 +30,10 @@ x-footer a {
 }
 
 x-footer a:hover {
-	color: var(--text);
+	color: var(--text-strong);
 }
 
 x-footer #left a {
 	font-weight: 600;
-	color: var(--text);
+	color: var(--text-strong);
 }

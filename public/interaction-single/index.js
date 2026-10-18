@@ -7,7 +7,11 @@ class InteractionSingle extends HTMLElement {
 		this.innerHTML = `
 			<div class="column top narrow">
 				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
-				<h1>Interaction detail</h1>
+				<x-agent-nav></x-agent-nav>
+				<div class="row spread centerY wrap tight">
+					<h1 id=title>Interaction detail</h1>
+					<a id=back-to-interactions class="button short small">← Back to Interactions</a>
+				</div>
 				<x-interaction-detail id="detail-view"></x-interaction-detail>
 			</div>
 		`
@@ -42,6 +46,7 @@ class InteractionSingle extends HTMLElement {
 		hb(this, {
 			'#agent-name': agent?.name || 'Agent',
 			'#agent-link': { $attr: { href: `/agents/${agentId}` } },
+			'#back-to-interactions': { $attr: { href: `/agents/${agentId}` } }
 		})
 		this.detail.render()
 	}

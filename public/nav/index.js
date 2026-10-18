@@ -5,7 +5,7 @@ import { fmtPhone } from '../util.js'
 class Nav extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `<div id=left>
-	<h2><a href=/>${state.appName}</a></h2>
+	<h2><a href=/ class="row tight centerY"><span class=brand-mark aria-hidden=true></span><span>${state.appName}</span></a></h2>
 </div>
 <div id=right>
 	<a href=/account id=account class=hidden></a>
@@ -19,6 +19,7 @@ class Nav extends HTMLElement {
 			}
 		})
 		state.addEventListener('change', this.render)
+		this.render()
 	}
 
 	render = async () => {
@@ -34,17 +35,6 @@ class Nav extends HTMLElement {
 				$class: { hidden: !user }
 			}
 		})
-		if (this.classList.contains('full')) {
-			state.app.style.paddingTop =
-			state.menu.style.paddingTop =
-			state.tray.outer.style.paddingTop =
-			state.tray.closeBtn.style.marginTop = null
-		} else {
-			state.app.style.paddingTop =
-			state.menu.style.paddingTop =
-			state.tray.outer.style.paddingTop =
-			state.tray.closeBtn.style.marginTop = this.offsetHeight + 'px'
-		}
 	}
 }
 

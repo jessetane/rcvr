@@ -6,15 +6,21 @@ x-nav {
 	top: 0;
 	justify-content: space-between;
 	align-items: center;
-	padding: 1.5rem;
+	padding: 0 1.5rem;
 	gap: 1rem;
-	min-height: 90px;
+	height: var(--nav-height);
 	background: var(--bg-glass);
-	backdrop-filter: blur(5px);
+	backdrop-filter: blur(8px);
+	-webkit-backdrop-filter: blur(8px);
+	border-bottom: 1px solid var(--border);
 }
 
-x-nav h1, x-nav h2 {
+x-nav h1,
+x-nav h2 {
 	margin: 0;
+	font-size: 1rem;
+	font-weight: 600;
+	letter-spacing: -0.02em;
 }
 
 x-nav > * {
@@ -25,7 +31,41 @@ x-nav > * {
 
 x-nav #left a {
 	text-decoration: none;
-	color: var(--text);
+	color: var(--text-strong);
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+x-nav .brand-mark {
+	display: inline-block;
+	width: 12px;
+	height: 12px;
+	background-color: var(--text-strong);
+	border-radius: 1px;
+	position: relative;
+	flex-shrink: 0;
+}
+
+x-nav .brand-mark::before,
+x-nav .brand-mark::after {
+	content: '';
+	position: absolute;
+	background-color: var(--bg);
+}
+
+x-nav .brand-mark::before {
+	top: 2px;
+	bottom: 2px;
+	left: 5px;
+	width: 2px;
+}
+
+x-nav .brand-mark::after {
+	left: 2px;
+	right: 2px;
+	top: 5px;
+	height: 2px;
 }
 
 x-nav #right {
@@ -33,12 +73,21 @@ x-nav #right {
 	text-align: right;
 }
 
-x-nav #right a {
+x-nav #right #account {
 	overflow: hidden;
 	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--font-mono);
+	font-size: 0.8125rem;
+	text-decoration: none;
+	color: var(--text-2);
+}
+
+x-nav #right #account:hover {
+	color: var(--text-strong);
 }
 
 x-nav.full {
-	background: #ffffff00;
+	background: transparent;
+	border-bottom-color: transparent;
 }
-

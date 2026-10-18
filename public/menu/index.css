@@ -9,19 +9,20 @@ x-menu {
 	justify-content: center;
 	align-items: center;
 	padding: 1.5rem;
+	padding-top: calc(var(--nav-height) + 1.5rem);
 	gap: 0.5rem;
 	background: var(--bg);
-	transform: translate3d(0,100%,0);
+	transform: translate3d(0, 100%, 0);
 	opacity: 0;
 }
 
 x-menu.animate {
-	transition: transform 0.35s, opacity 0.35s;
+	transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease;
 }
 
 x-menu.show {
-	transform: translate3d(0,0,0);
-	opacity: 100%;
+	transform: translate3d(0, 0, 0);
+	opacity: 1;
 }
 
 x-menu > * {
@@ -30,8 +31,9 @@ x-menu > * {
 }
 
 x-menu #version {
+	font-family: var(--font-mono);
 	font-size: 0.75rem;
-	color: #888;
+	color: var(--text-muted);
 	text-align: center;
 	margin-top: 0.5rem;
 	margin-bottom: 0.5rem;
