@@ -96,12 +96,16 @@ x-interaction-detail .role {
 	color: var(--text-muted);
 }
 
+x-interaction-detail .role.user {
+	color: var(--signal-carrier);
+}
+
 x-interaction-detail #transcript {
 	gap: 0.5rem;
 }
 
 x-interaction-detail .timestamp {
-	align-self: flex-start;
+	align-self: center;
 	margin: 0.65rem 0 0.15rem;
 	font-family: var(--font-mono);
 	font-size: 0.7rem;
@@ -113,14 +117,23 @@ x-interaction-detail .timestamp {
 x-interaction-detail .message {
 	display: flex;
 	flex-direction: column;
-	width: 100%;
-	max-width: 100%;
+	max-width: 82%;
+}
+
+x-interaction-detail .message.agent {
+	align-self: flex-start;
+	align-items: flex-start;
+}
+
+x-interaction-detail .message.user {
+	align-self: flex-end;
+	align-items: flex-end;
 }
 
 x-interaction-detail .message.tool-cluster {
 	flex-direction: row;
 	align-self: flex-start;
-	max-width: 100%;
+	max-width: 90%;
 	margin: 0.15rem 0;
 }
 
@@ -214,43 +227,22 @@ x-interaction-detail .bubble {
 	gap: 0.25rem;
 	font-size: 0.9rem;
 	line-height: 1.5;
-	padding: 0.65rem 0.85rem;
+	padding: 0.6rem 0.85rem;
 	border-radius: var(--radius);
 	border: 1px solid var(--border);
-	border-left-width: 3px;
 	word-wrap: anywhere;
-	width: 100%;
-}
-
-x-interaction-detail .msg-header {
-	gap: 0.45rem;
-}
-
-x-interaction-detail .msg-role {
-	font-size: 0.7rem;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.05em;
 }
 
 x-interaction-detail .message.agent .bubble {
 	background: var(--bg-1);
 	color: var(--text);
-	border-left-color: var(--border-strong);
-}
-
-x-interaction-detail .message.agent .msg-role {
-	color: var(--text-2);
+	border-left: 3px solid var(--border-strong);
 }
 
 x-interaction-detail .message.user .bubble {
 	background: var(--bg-2);
 	color: var(--text-strong);
-	border-left-color: var(--signal-carrier);
-}
-
-x-interaction-detail .message.user .msg-role {
-	color: var(--signal-carrier);
+	border-right: 3px solid var(--signal-carrier);
 }
 
 x-interaction-detail .media-link {

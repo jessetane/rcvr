@@ -42,8 +42,8 @@ class InteractionDetail extends HTMLElement {
 			<div class="transcript-section">
 				<div id=transcript-wrapper class="column">
 					<div id=header class="row spread centerY">
-						<span class="role agent">Transcript</span>
-						<span class="role user">Agent &bull; Caller</span>
+						<span class="role agent">Agent</span>
+						<span class="role user">Caller</span>
 					</div>
 					<div id="transcript" class="column tight"></div>
 				</div>
@@ -327,10 +327,7 @@ class InteractionDetail extends HTMLElement {
 						return hb(`
 							<div class=message>
 								<div class=bubble>
-									<div class="msg-header row centerY tight">
-										<span class=msg-role></span>
-										<span class="badge sms caps msg-sms-tag hidden">SMS</span>
-									</div>
+									<span class="badge sms caps msg-sms-tag align-start hidden">SMS</span>
 									<a class="media-link hidden" target="_blank" rel="noopener">
 										<img class="media-img" />
 									</a>
@@ -386,9 +383,6 @@ class InteractionDetail extends HTMLElement {
 								user: isUser,
 								'is-sms': isSms,
 								'has-media': isImage
-							},
-							'.msg-role': {
-								$text: isUser ? 'Caller' : 'Agent'
 							},
 							'.msg-sms-tag': {
 								$class: { hidden: !item.isVoiceCallSms }
