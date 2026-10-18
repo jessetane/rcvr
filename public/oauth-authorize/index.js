@@ -1,5 +1,3 @@
-import hb from 'hyperbind'
-import state from '../state.js'
 import { escapeHtml } from '../util.js'
 
 class OAuthAuthorize extends HTMLElement {
@@ -10,35 +8,35 @@ class OAuthAuthorize extends HTMLElement {
 		this.busy = false
 
 		this.innerHTML = `
-			<div class="view column" style="max-width:440px;margin:50px auto;padding:24px;border:1px solid var(--border);border-radius:8px;background:var(--bg-2);width:100%;">
-				<div id="oauth-loading" class="column centerY" style="padding: 1.5rem 0; text-align: center;">
+			<div class="auth-card">
+				<div id="oauth-loading" class="column centerY centerX">
 					<p class="text muted">Preparing authorization...</p>
 				</div>
-				<div id="oauth-prompt" style="display: none;">
-					<h1 style="text-align: center;">Authorize Access</h1>
-					<p class="text" id="client-prompt-text" style="color:var(--text-2);text-align:center;margin-bottom:1.5rem;"></p>
+				<div id="oauth-prompt" class="column hidden">
+					<h1>Authorize Access</h1>
+					<p class="text muted" id="client-prompt-text"></p>
 					<form id="consent-form">
 						<input type="hidden" name="consent_token" id="consent-token-input">
-						<div class="field" style="margin-bottom:1.25rem;">
-							<label style="font-size:0.85rem;color:var(--text-muted);">Signed in as</label>
-							<div id="signed-in-user" style="font-weight:600;padding:8px 0;"></div>
+						<div class="details-box">
+							<label>Signed in as</label>
+							<div id="signed-in-user" class="bold mono"></div>
 						</div>
-						<button class="positive" type="submit" id="auth-submit-btn" style="width:100%;margin-bottom:0.75rem;">Authorize & Connect</button>
-						<a href="/" style="display:block;text-align:center;color:var(--link-color);font-size:0.9rem;">Cancel</a>
+						<button class="positive" type="submit" id="auth-submit-btn">Authorize & Connect</button>
+						<a href="/" class="align-center small">Cancel</a>
 					</form>
 				</div>
-				<div id="oauth-token-display" style="display: none;">
-					<h1 style="text-align: center;">Access Token Ready</h1>
-					<p class="text" style="color:var(--text-2);margin-bottom:1.25rem;text-align:center;">
+				<div id="oauth-token-display" class="column hidden">
+					<h1>Access Token Ready</h1>
+					<p class="text muted">
 						Copy this token and provide it to your AI assistant:
 					</p>
-					<pre id="token-code" style="background:var(--bg-1);padding:14px;border:1px solid var(--border);border-radius:6px;font-family:monospace;font-size:1.05rem;user-select:all;word-break:break-all;white-space:pre-wrap;margin-bottom:1.5rem;"></pre>
-					<a href="/" style="display:block;text-align:center;color:var(--link-color);font-size:0.9rem;">Return to Dashboard</a>
+					<pre id="token-code" class="details-box mono"></pre>
+					<a href="/" class="align-center small">Return to Dashboard</a>
 				</div>
-				<div id="oauth-error" style="display: none; text-align: center;">
+				<div id="oauth-error" class="column centerX hidden">
 					<h1>Authorization Error</h1>
-					<p class="text muted" id="oauth-error-text" style="margin-top: 0.5rem;"></p>
-					<a href="/" style="display:block;margin-top:1rem;font-size:0.9rem;">Back to Home</a>
+					<p class="text muted" id="oauth-error-text"></p>
+					<a href="/" class="small">Back to Home</a>
 				</div>
 			</div>
 		`
@@ -70,18 +68,18 @@ class OAuthAuthorize extends HTMLElement {
 	}
 
 	showError = (msg) => {
-		this.querySelector('#oauth-loading').style.display = 'none'
-		this.querySelector('#oauth-prompt').style.display = 'none'
-		this.querySelector('#oauth-token-display').style.display = 'none'
+		this.querySelector('#oauth-loading').classList.add('hidden')
+		this.querySelector('#oauth-prompt').classList.add('hidden')
+		this.querySelector('#oauth-token-display').classList.add('hidden')
 		const errEl = this.querySelector('#oauth-error')
-		errEl.style.display = 'block'
+		errEl.classList.remove('hidden')
 		this.querySelector('#oauth-error-text').textContent = msg
 	}
 
 	renderPrompt = () => {
 		const { consentToken, clientName, signedInUser } = this.prep
-		this.querySelector('#oauth-loading').style.display = 'none'
-		this.querySelector('#oauth-prompt').style.display = 'block'
+		this.querySelector('#oauth-loading').classList.add('hidden')
+		this.querySelector('#oauth-prompt').classList.remove('hidden')
 		this.querySelector('#consent-token-input').value = consentToken
 		this.querySelector('#client-prompt-text').innerHTML = `<strong>${escapeHtml(clientName)}</strong> is requesting access to configure your agents, notes, team members, and interactions.`
 		this.querySelector('#signed-in-user').textContent = signedInUser
@@ -110,9 +108,9 @@ class OAuthAuthorize extends HTMLElement {
 				return
 			}
 			if (data.token) {
-				this.querySelector('#oauth-prompt').style.display = 'none'
+				this.querySelector('#oauth-prompt').classList.add('hidden')
 				const tokenView = this.querySelector('#oauth-token-display')
-				tokenView.style.display = 'block'
+				tokenView.classList.remove('hidden')
 				this.querySelector('#token-code').textContent = data.token
 				return
 			}

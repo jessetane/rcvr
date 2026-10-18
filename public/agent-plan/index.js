@@ -10,8 +10,8 @@ class AgentPlan extends HTMLElement {
 				<a id=agent-link class="align-start"><h3 id=agent-name></h3></a>
 				<x-agent-nav></x-agent-nav>
 				<h1 id="title">Plan</h1>
-				<div id="billing-section" class="settings-section column tight">
-					<div id="billing-status-box" class="row spread centerY wrap tight" style="padding:0.75rem 1rem; border:1px solid var(--border); border-radius:var(--button-border-radius); background:var(--input-bg);">
+				<div id="billing-section" class="settings-section column">
+					<div id="billing-status-box" class="row spread centerY wrap tight">
 						<div class="column tight">
 							<div class="row centerY tight">
 								<span id="billing-plan-badge" class="badge caps">Starter</span>
@@ -26,20 +26,20 @@ class AgentPlan extends HTMLElement {
 							<button type="button" id="billing-takeover-btn" class="short hidden">Take Over Billing</button>
 						</div>
 					</div>
-					<div id="usage-box" class="column tight" style="margin-top:0.75rem; padding:0.75rem 1rem; border:1px solid var(--border); border-radius:var(--button-border-radius);">
+					<div id="usage-box" class="column tight">
 						<div class="row spread centerY">
 							<span class="bold small">Monthly Usage</span>
-							<span id="usage-fraction" class="small muted">0 / 15 interactions</span>
+							<span id="usage-fraction" class="small muted mono">0 / 15 interactions</span>
 						</div>
-						<div style="width:100%; height:8px; background:var(--input-border); border-radius:4px; overflow:hidden; margin:0.35rem 0;">
-							<div id="usage-progress-bar" style="height:100%; width:0%; background:var(--button-positive); transition:width 0.3s ease;"></div>
+						<div class="usage-track">
+							<div id="usage-progress-bar"></div>
 						</div>
 						<div class="row spread centerY">
 							<span id="usage-percent-text" class="small muted">0% used</span>
-							<span id="usage-cap-notice" class="small bold hidden" style="color:var(--text-negative,#db5d5d);">Operations Capped</span>
+							<span id="usage-cap-notice" class="small bold hidden">Operations Capped</span>
 						</div>
 					</div>
-					<div class="field" style="margin-top:0.5rem;">
+					<div class="field">
 						<label class="row centerY tight pointer">
 							<input type="checkbox" id="settings-allow-overages">
 							<span class="bold">Allow Metered Overages</span>
@@ -49,9 +49,9 @@ class AgentPlan extends HTMLElement {
 						</div>
 					</div>
 				</div>
-				<div id="danger-zone" class="settings-section column tight" style="margin-top:2rem; border-top:1px solid var(--border); padding-top:1.5rem; margin-bottom:3rem;">
-					<h2 style="color:var(--text-negative,#db5d5d);">Danger Zone</h2>
-					<div class="row spread centerY wrap tight" style="padding:0.75rem 1rem; border:1px solid var(--border); border-radius:var(--button-border-radius);">
+				<div id="danger-zone" class="settings-section column tight">
+					<h2>Danger Zone</h2>
+					<div class="danger-box row spread centerY wrap tight">
 						<div class="column tight">
 							<span class="bold">Delete or Cancel Agent</span>
 							<div class="small muted">Cancels active subscriptions immediately and starts a 3-day recovery grace period before phone deprovisioning.</div>
@@ -238,7 +238,8 @@ class AgentPlan extends HTMLElement {
 				$text: `${billableCount} / ${includedCount} interactions`
 			},
 			'#usage-progress-bar': {
-				$attr: { style: `height:100%; width:${progressWidth}%; background:${isCapped ? 'var(--text-negative,#db5d5d)' : 'var(--button-positive,#27ae60)'}; transition:width 0.3s ease;` }
+				$class: { capped: isCapped },
+				$attr: { style: `width:${progressWidth}%;` }
 			},
 			'#usage-percent-text': {
 				$text: `${Math.round(percentUsed * 100)}% of monthly allowance used`

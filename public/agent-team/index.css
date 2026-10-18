@@ -1,9 +1,23 @@
+x-agent-team #members-list {
+	max-width: var(--form-max-width);
+}
+
+x-agent-team #index {
+	gap: 0;
+	border-radius: var(--radius);
+	overflow: hidden;
+}
+
 x-agent-team .index-row {
-	padding: 1rem;
+	padding: 1rem 1.25rem;
 	border: 1px solid var(--border);
-	border-radius: var(--button-border-radius);
-	background-color: var(--input-bg);
+	border-bottom: 0;
+	background-color: var(--bg-1);
 	column-gap: 2rem;
+}
+
+x-agent-team .index-row:last-child {
+	border-bottom: 1px solid var(--border);
 }
 
 x-agent-team #index #meta.is-leftmost {
@@ -22,9 +36,15 @@ x-agent-team #index #header {
 
 x-agent-team #index #name {
 	flex-grow: 1;
+	color: var(--text-strong);
 }
 
-@media (min-width:768px) {
+x-agent-team #index #phone {
+	font-family: var(--font-mono);
+	text-decoration: none;
+}
+
+@media (min-width: 768px) {
 	x-agent-team #index #name {
 		flex-grow: 0;
 		margin-right: 0.5rem;

@@ -30,34 +30,36 @@ class ActivationModal extends Modal {
 			? 'Transfer this agent\'s subscription to your billing account without interrupting phone service.'
 			: 'Choose a local phone number and subscription tier for this agent.'
 		this.inner.innerHTML = `
-			<div class="column tight activation-modal" style="max-width: 540px; margin: auto; padding: 0.5rem 0;">
-				<h2>${titleText}</h2>
-				<p class="small muted" style="margin-bottom: 0.5rem;">${subtitleText}</p>
+			<div class="column activation-modal">
+				<div class="column tight">
+					<h2>${titleText}</h2>
+					<p class="small muted">${subtitleText}</p>
+				</div>
 				${existingPhone ? `
-				<div class="column tight" style="margin-bottom: 0.75rem; padding: 0.6rem; border: 1px solid var(--border); border-radius: var(--button-border-radius); background: var(--input-bg);">
+				<div class="details-box column tight">
 					<div class="row centerY spread">
 						<span class="bold">Retain Existing Number</span>
 						<span class="badge caps">${isCanceled ? 'Grace Period' : 'Current'}</span>
 					</div>
 					<div class="small muted">Your current number (${fmtPhone(existingPhone)}) is assigned to this agent. Keep it or search below for a new one.</div>
 				</div>` : ''}
-				<div class="column tight" style="margin-bottom: 0.75rem;">
+				<div class="column tight">
 					<label for="area-code-input" class="bold">1. Phone Number</label>
 					<div class="row tight">
-						<input type="text" id="area-code-input" placeholder="e.g. 617, 212, 415" maxlength="3" style="max-width: 140px;">
+						<input type="text" id="area-code-input" class="mono" placeholder="e.g. 617, 212, 415" maxlength="3">
 						<button type="button" id="search-numbers-btn" class="short">Search</button>
 					</div>
-					<div id="numbers-container" class="column tight" style="margin-top: 0.5rem; max-height: 160px; overflow-y: auto;">
+					<div id="numbers-container" class="column tight">
 						<div class="small muted">Enter an area code to find local numbers.</div>
 					</div>
 				</div>
-				<div class="column tight" style="margin-bottom: 0.75rem;">
+				<div class="column tight">
 					<label class="bold">2. Select Subscription Plan</label>
 					<div id="plans-container" class="column tight">
 						<div class="small muted">Loading plans...</div>
 					</div>
 				</div>
-				<div class="column tight" style="margin-bottom: 1rem;">
+				<div class="column tight">
 					<label class="row centerY tight pointer">
 						<input type="checkbox" id="overages-input">
 						<span class="bold">Allow Metered Overages</span>
@@ -66,7 +68,7 @@ class ActivationModal extends Modal {
 						If enabled, interactions exceeding your included quota will be billed at the standard metered rate so callers are never blocked. If disabled, calls gracefully forward or play a courteous fallback message.
 					</div>
 				</div>
-				<div class="row spread centerY tight" style="margin-top: 0.5rem; border-top: 1px solid var(--border); padding-top: 0.75rem;">
+				<div class="modal-footer row spread centerY tight">
 					<button type="button" id="cancel-btn" class="short">Cancel</button>
 					<button type="button" id="checkout-btn" class="positive short" disabled>Proceed to Checkout</button>
 				</div>
@@ -150,7 +152,7 @@ class ActivationModal extends Modal {
 			this.renderNumbers()
 		} catch (err) {
 			console.error('Phone search failed:', err)
-			container.innerHTML = `<div class="small muted" style="color:var(--text-negative,#db5d5d);">Error: ${err.message}</div>`
+			container.innerHTML = `<div class="small bold negative">Error: ${err.message}</div>`
 		} finally {
 			searchBtn.disabled = false
 		}
@@ -171,9 +173,9 @@ class ActivationModal extends Modal {
 		}
 		for (const n of this.numbers) {
 			const label = document.createElement('label')
-			label.className = 'row centerY tight pointer option'
-			label.style.padding = '0.35rem 0.5rem'
-			label.style.borderRadius = 'var(--button-border-radius)'
+			label.className = 'row centerY spread tight pointer option'
+			const left = document.createElement('div')
+			left.className = 'row centerY tight'
 			const radio = document.createElement('input')
 			radio.type = 'radio'
 			radio.name = 'phone-selection'
@@ -184,14 +186,14 @@ class ActivationModal extends Modal {
 				this.updateCheckoutButton()
 			}
 			const span = document.createElement('span')
-			span.className = 'bold'
+			span.className = 'bold mono'
 			span.textContent = n.friendly_name || fmtPhone(n.phone_number)
+			left.appendChild(radio)
+			left.appendChild(span)
 			const loc = document.createElement('span')
 			loc.className = 'small muted'
-			loc.style.marginLeft = 'auto'
 			loc.textContent = [n.locality, n.region].filter(Boolean).join(', ')
-			label.appendChild(radio)
-			label.appendChild(span)
+			label.appendChild(left)
 			if (loc.textContent) label.appendChild(loc)
 			container.appendChild(label)
 		}
@@ -209,8 +211,6 @@ class ActivationModal extends Modal {
 		for (const plan of this.plans) {
 			const label = document.createElement('label')
 			label.className = 'row centerY spread tight pointer option'
-			label.style.padding = '0.4rem 0.5rem'
-			label.style.borderRadius = 'var(--button-border-radius)'
 			const left = document.createElement('div')
 			left.className = 'row centerY tight'
 			const radio = document.createElement('input')

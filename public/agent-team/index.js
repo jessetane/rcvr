@@ -193,7 +193,7 @@ class AgentTeam extends HTMLElement {
 							<option value="">None (no call transfer)</option>
 							${(member.verified_phones || []).map(p => `<option value="${p}">${p}</option>`).join('')}
 						</select>
-						${(member.verified_phones || []).length === 0 ? '<p class="small muted" style="margin-top:0.25rem;">No verified phone numbers linked to this account.</p>' : ''}
+						${(member.verified_phones || []).length === 0 ? '<p class="small muted">No verified phone numbers linked to this account.</p>' : ''}
 					</div>
 					<div class="field">
 						<label for="email">Alert / Notification Email</label>
@@ -220,7 +220,7 @@ class AgentTeam extends HTMLElement {
 							<option value="admin">Admin</option>
 						</select>
 					</div>
-					<div class="actions row" style="justify-content:center;margin-top:1rem;">
+					<div class="actions row centerX">
 						<button type="submit" class="positive">${isEdit ? 'Save Changes' : 'Invite Member'}</button>
 					</div>
 				</form>

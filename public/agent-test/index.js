@@ -34,19 +34,19 @@ class AgentTest extends HTMLElement {
 				<div class="column tight">
 					<div class="row spread centerY wrap tight">
 						<h2 id="tray-title">Phone & Test</h2>
-						<a id="live-phone-link" class="small bold hidden"></a>
+						<a id="live-phone-link" class="small bold mono hidden"></a>
 					</div>
 					<div class="small muted row centerY tight wrap">
 						<span>Simulated Caller:</span>
-						<span id="caller-display" class="bold pre"></span>
+						<span id="caller-display" class="bold mono pre"></span>
 						<button id="reset-caller-btn" class="short small" type="button" title="Generate a fresh test caller number">New Caller</button>
 					</div>
 				</div>
-				<div id="activation-banner" class="column tight hidden" style="padding:0.75rem 1rem; border:1px solid var(--border); border-radius:var(--button-border-radius); background:var(--input-bg);">
+				<div id="activation-banner" class="test-banner column tight hidden">
 					<div class="row spread centerY wrap tight">
 						<div class="row centerY tight">
 							<span class="badge caps">Sandbox Mode</span>
-							<span class="bold small">(555) 000-0000</span>
+							<span class="bold small mono">(555) 000-0000</span>
 						</div>
 						<button id="activate-btn" type="button" class="positive short small">Activate Live Number</button>
 					</div>
@@ -57,7 +57,7 @@ class AgentTest extends HTMLElement {
 						<div class="row centerY tight">
 							<span class="bold">Voice (Mic)</span>
 							<span id="call-status-badge" class="badge caps">Ready</span>
-							<span id="call-timer" class="small muted">00:00</span>
+							<span id="call-timer" class="small muted mono">00:00</span>
 						</div>
 						<div class="row centerY tight">
 							<button id="mute-btn" class="short small" type="button" disabled>Mute</button>
@@ -65,7 +65,7 @@ class AgentTest extends HTMLElement {
 						</div>
 					</div>
 					<canvas id="waveform" class="waveform-canvas" width="600" height="80"></canvas>
-					<div id="call-error" class="small bold negative hidden" style="color:var(--negative, #db5d5d); word-break:break-word;"></div>
+					<div id="call-error" class="small bold hidden"></div>
 					<div id="call-info" class="small muted">Connect your microphone to the live voice agent without telephony carrier charges.</div>
 				</div>
 				<div id="chat-panel" class="test-card column">
@@ -87,7 +87,7 @@ class AgentTest extends HTMLElement {
 						<div class="bold">Extracted Data & Summary</div>
 						<div id="summary-status" class="small muted">Waiting for interaction...</div>
 					</div>
-					<div id="extracted-fields" class="column tight" style="margin-top:0.25rem;">
+					<div id="extracted-fields" class="column tight">
 						<div class="small muted">No structured data extracted yet.</div>
 					</div>
 				</div>
@@ -161,8 +161,8 @@ class AgentTest extends HTMLElement {
 			errorEl.classList.add('hidden')
 		}
 		statusBadge.textContent = 'Connecting...'
-		statusBadge.style.background = '#e67e22'
-		statusBadge.style.color = '#fff'
+		statusBadge.classList.remove('active', 'danger')
+		statusBadge.classList.add('warning')
 		callBtn.disabled = true
 		try {
 			const res = await request(`/api/agents/${agentId}/interactions`, {
@@ -195,7 +195,8 @@ class AgentTest extends HTMLElement {
 			callBtn.classList.add('negative')
 			muteBtn.disabled = false
 			statusBadge.textContent = data.mock ? 'Active (Mock)' : 'Active (Live)'
-			statusBadge.style.background = '#27ae60'
+			statusBadge.classList.remove('warning', 'danger')
+			statusBadge.classList.add('active')
 			this.startTimer()
 		} catch (err) {
 			console.error('Failed to start voice call:', err)
@@ -382,14 +383,12 @@ class AgentTest extends HTMLElement {
 			}
 		}
 		if (statusBadge) {
+			statusBadge.classList.remove('active', 'warning', 'danger')
 			if (opts?.error) {
 				statusBadge.textContent = 'Failed'
-				statusBadge.style.background = '#db5d5d'
-				statusBadge.style.color = '#fff'
+				statusBadge.classList.add('danger')
 			} else {
 				statusBadge.textContent = 'Ended'
-				statusBadge.style.background = ''
-				statusBadge.style.color = ''
 			}
 		}
 		if (callBtn) {
@@ -434,14 +433,23 @@ class AgentTest extends HTMLElement {
 		}, 1000)
 	}
 
+	getWaveformColors () {
+		const cs = getComputedStyle(document.documentElement)
+		const stroke = cs.getPropertyValue('--signal-active').trim() || '#27ae60'
+		const isDark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+		const bg = isDark ? 'rgba(20, 21, 24, 0.25)' : 'rgba(251, 250, 248, 0.25)'
+		return { stroke, bg }
+	}
+
 	drawSamples (float32Array) {
 		const canvas = this.querySelector('#waveform')
 		if (!canvas || !float32Array || !float32Array.length) return
 		const ctx = canvas.getContext('2d')
-		ctx.fillStyle = 'rgba(25, 25, 25, 0.2)'
+		const { stroke, bg } = this.getWaveformColors()
+		ctx.fillStyle = bg
 		ctx.fillRect(0, 0, canvas.width, canvas.height)
 		ctx.lineWidth = 2
-		ctx.strokeStyle = '#27ae60'
+		ctx.strokeStyle = stroke
 		ctx.beginPath()
 		const sliceWidth = canvas.width * 1.0 / float32Array.length
 		let x = 0
@@ -465,10 +473,11 @@ class AgentTest extends HTMLElement {
 		const draw = () => {
 			this.animFrameId = requestAnimationFrame(draw)
 			this.analyser.getByteTimeDomainData(dataArray)
-			ctx.fillStyle = 'rgba(25, 25, 25, 0.2)'
+			const { stroke, bg } = this.getWaveformColors()
+			ctx.fillStyle = bg
 			ctx.fillRect(0, 0, canvas.width, canvas.height)
 			ctx.lineWidth = 2
-			ctx.strokeStyle = '#27ae60'
+			ctx.strokeStyle = stroke
 			ctx.beginPath()
 			const sliceWidth = canvas.width * 1.0 / bufferLength
 			let x = 0
@@ -540,8 +549,7 @@ class AgentTest extends HTMLElement {
 		container.innerHTML = ''
 		if (this.chatMessages.length === 0) {
 			const placeholder = document.createElement('div')
-			placeholder.className = 'small muted align-center'
-			placeholder.style.margin = 'auto'
+			placeholder.className = 'small muted test-chat-empty'
 			placeholder.textContent = 'No messages yet. Say hello to start the test.'
 			container.appendChild(placeholder)
 			return
@@ -605,7 +613,7 @@ class AgentTest extends HTMLElement {
 				extractedHtml = entries.map(([k, v]) => {
 					const label = escapeHtml(k.replace(/_/g, ' '))
 					const valStr = escapeHtml(typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v ?? '—'))
-					return `<div class="row centerY spread tight" style="padding:0.25rem 0; border-bottom:1px solid var(--border);"><span class="bold small caps">${label}:</span> <span class="small">${valStr}</span></div>`
+					return `<div class="extracted-row row centerY spread tight"><span class="bold small caps">${label}:</span> <span class="small">${valStr}</span></div>`
 				}).join('')
 				summaryText = interaction.summarized_at ? `Summarized at ${new Date(interaction.summarized_at).toLocaleTimeString()}` : 'Extraction in progress...'
 			}

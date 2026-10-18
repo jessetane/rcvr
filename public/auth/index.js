@@ -1,4 +1,3 @@
-import hb from 'hyperbind'
 import state from '../state.js'
 import { escapeHtml } from '../util.js'
 
@@ -19,33 +18,32 @@ class AuthConfirm extends HTMLElement {
 		}
 
 		this.innerHTML = `
-			<div class="auth-card" style="margin: 2rem auto; width: 100%; max-width: 440px;">
-				<div id="auth-loading" class="column centerY" style="padding: 2rem 0;">
+			<div class="auth-card">
+				<div id="auth-loading" class="column centerY centerX">
 					<p class="text muted">Loading sign-in request...</p>
 				</div>
-				<div id="auth-content" class="column tight" style="display: none; gap: 1.25rem;">
-					<div>
+				<div id="auth-content" class="column hidden">
+					<div class="column tight">
 						<h1 id="auth-title"></h1>
-						<p id="auth-byline" class="text muted" style="margin-top: 0.25rem;"></p>
+						<p id="auth-byline" class="text muted"></p>
 					</div>
 					<div class="details-box">
 						<div><span class="muted" id="user-label-name">Requesting Device:</span> <strong class="bold" id="user-label-val"></strong></div>
-						<div id="ip-box" style="display: none;"><span class="muted">IP Address:</span> <strong class="bold" id="ip-val"></strong></div>
+						<div id="ip-box" class="hidden"><span class="muted">IP Address:</span> <strong class="bold mono" id="ip-val"></strong></div>
 					</div>
 					<div class="warning-box">
-						<span>⚠️</span>
 						<div id="warning-text"></div>
 					</div>
 					<div id="auth-actions" class="column tight">
-						<button type="button" id="approve-btn" class="positive" style="width: 100%; justify-content: center;">Approve</button>
-						<a href="/" style="align-self: center; font-size: 0.85rem; margin-top: 0.25rem;">Cancel / Deny</a>
+						<button type="button" id="approve-btn" class="positive">Approve</button>
+						<a href="/" class="align-center small">Cancel / Deny</a>
 					</div>
-					<div id="auth-result" style="display: none; text-align: center; margin-top: 1rem;"></div>
+					<div id="auth-result" class="column tight centerX hidden"></div>
 				</div>
-				<div id="auth-error" class="column centerY" style="display: none; text-align: center;">
+				<div id="auth-error" class="column centerY centerX hidden">
 					<h1>Invalid Link</h1>
-					<p id="error-message" class="text muted" style="margin-top: 0.5rem;">This sign-in link is invalid or has expired.</p>
-					<a href="/login" style="margin-top: 1rem; font-size: 0.9rem;">Back to Sign In</a>
+					<p id="error-message" class="text muted">This sign-in link is invalid or has expired.</p>
+					<a href="/login" class="small">Back to Sign In</a>
 				</div>
 			</div>
 		`
@@ -70,10 +68,10 @@ class AuthConfirm extends HTMLElement {
 	}
 
 	showError = (msg) => {
-		this.querySelector('#auth-loading').style.display = 'none'
-		this.querySelector('#auth-content').style.display = 'none'
+		this.querySelector('#auth-loading').classList.add('hidden')
+		this.querySelector('#auth-content').classList.add('hidden')
 		const errEl = this.querySelector('#auth-error')
-		errEl.style.display = 'flex'
+		errEl.classList.remove('hidden')
 		this.querySelector('#error-message').textContent = msg
 	}
 
@@ -83,18 +81,18 @@ class AuthConfirm extends HTMLElement {
 		const userLabel = isLink ? (targetUser?.display_name ? `${targetUser.display_name} (${targetUser.identifier || targetUser.id})` : (targetUser?.identifier || targetUser?.id || 'Your Account')) : (device || 'Unknown Device')
 		const btnText = isLink ? (willMerge ? 'Approve & Merge Accounts' : 'Link Email') : 'Approve Sign-in'
 
-		this.querySelector('#auth-loading').style.display = 'none'
-		this.querySelector('#auth-content').style.display = 'flex'
+		this.querySelector('#auth-loading').classList.add('hidden')
+		this.querySelector('#auth-content').classList.remove('hidden')
 		this.querySelector('#auth-title').textContent = title
 		this.querySelector('#auth-byline').innerHTML = isLink ? `Link email <strong>${escapeHtml(email)}</strong> to your account` : `Sign-in requested for <strong>${escapeHtml(email)}</strong>`
 		this.querySelector('#user-label-name').textContent = isLink ? 'Account:' : 'Requesting Device:'
 		this.querySelector('#user-label-val').textContent = userLabel
 
 		if (!isLink && ip) {
-			this.querySelector('#ip-box').style.display = 'block'
+			this.querySelector('#ip-box').classList.remove('hidden')
 			this.querySelector('#ip-val').textContent = ip
 		} else {
-			this.querySelector('#ip-box').style.display = 'none'
+			this.querySelector('#ip-box').classList.add('hidden')
 		}
 
 		const warnText = willMerge
@@ -131,9 +129,9 @@ class AuthConfirm extends HTMLElement {
 				return
 			}
 
-			this.querySelector('#auth-actions').style.display = 'none'
+			this.querySelector('#auth-actions').classList.add('hidden')
 			const resultEl = this.querySelector('#auth-result')
-			resultEl.style.display = 'block'
+			resultEl.classList.remove('hidden')
 			const successTitle = isLink ? 'Email Linked' : 'Sign-in Approved'
 			let msg = isLink
 				? 'Your email has been successfully linked to your account.'
@@ -142,10 +140,10 @@ class AuthConfirm extends HTMLElement {
 				msg = `This verification step is complete. Please return to your requesting device to complete remaining verification (${data.remainingFactors || 1} factor${data.remainingFactors === 1 ? '' : 's'} remaining).`
 			}
 			resultEl.innerHTML = `
-				<div style="font-size: 2rem; margin-bottom: 0.5rem;">✅</div>
+				<span class="badge active caps">Confirmed</span>
 				<h3>${escapeHtml(successTitle)}</h3>
-				<p class="text muted" style="margin-top: 0.25rem;">${escapeHtml(msg)}</p>
-				${this.returnTo ? `<a href="${escapeHtml(this.returnTo)}" class="button positive" style="margin-top: 1rem; display: inline-flex;">Continue</a>` : ''}
+				<p class="text muted">${escapeHtml(msg)}</p>
+				${this.returnTo ? `<a href="${escapeHtml(this.returnTo)}" class="button positive">Continue</a>` : ''}
 			`
 		} catch (err) {
 			btn.disabled = false

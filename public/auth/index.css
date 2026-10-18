@@ -6,3 +6,23 @@ x-oauth-authorize {
 	align-items: center;
 	padding: 1.5rem;
 }
+
+x-auth #auth-loading,
+x-oauth-authorize #oauth-loading {
+	padding: 2rem 0;
+	text-align: center;
+}
+
+x-auth #auth-error,
+x-auth #auth-result,
+x-oauth-authorize #oauth-error {
+	text-align: center;
+}
+
+x-oauth-authorize #token-code {
+	font-size: 0.95rem;
+	user-select: all;
+	word-break: break-all;
+	white-space: pre-wrap;
+	margin: 0;
+}

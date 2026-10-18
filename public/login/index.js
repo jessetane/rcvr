@@ -1,5 +1,6 @@
 import hb from 'hyperbind'
 import state from '../state.js'
+
 class Login extends HTMLElement {
 	connectedCallback () {
 		const isOauth = state.url.params.return_to?.startsWith('/oauth/authorize')
@@ -13,10 +14,10 @@ class Login extends HTMLElement {
 						<input id=identifier name="identifier" type="text" placeholder="name@example.com or +1 (555) 555-5555" required autofocus>
 					</div>
 					${isOauth ? `
-					<div class="field" style="margin-top: -0.5rem; margin-bottom: 0.5rem;">
-						<label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; cursor: pointer; text-transform: none; font-weight: normal;">
+					<div class="field">
+						<label class="row tight centerY pointer remember-label">
 							<input type="checkbox" name="remember" value="true">
-							Also keep me signed in on this device
+							<span>Also keep me signed in on this device</span>
 						</label>
 					</div>` : ''}
 					<button class="positive" type="submit">Continue</button>
@@ -81,7 +82,7 @@ class Login extends HTMLElement {
 		}
 		hb(this, {
 			'.error': this.errorMessage,
-			'button': { $attr: { disabled: this.busy || null }}
+			'button': { $attr: { disabled: this.busy || null } }
 		})
 	}
 }

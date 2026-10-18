@@ -13,13 +13,13 @@ class FieldEditor extends Modal {
 		content.innerHTML = `
 			<h3>${label}</h3>
 			<div id="editor-container" class="column tight"></div>
-			<div class="row tight" style="justify-content:flex-end;">
+			<div class="row tight justify-end">
 				<button id="cancel" class="small secondary">Cancel</button>
-				<button id="save" class="small">Save</button>
+				<button id="save" class="small positive">Save</button>
 			</div>
 		`
 		const container = content.querySelector('#editor-container')
-		let input;
+		let input
 		if (this.schema.options) {
 			input = document.createElement('select')
 			input.innerHTML = '<option value="">—</option>' + this.schema.options.map(o => `<option value="${o.value}">${o.label}</option>`).join('')
@@ -28,8 +28,6 @@ class FieldEditor extends Modal {
 			input = document.createElement('input')
 			input.type = 'checkbox'
 			input.checked = !!this.currentValue
-			input.style.width = '1.5rem'
-			input.style.height = '1.5rem'
 		} else if (this.schema.type === 'number') {
 			input = document.createElement('input')
 			input.type = 'number'

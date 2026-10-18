@@ -9,21 +9,40 @@ x-login > .column,
 x-login-verify > .column {
 	align-items: center;
 	width: 100%;
-	max-width: 480px;
+	max-width: 440px;
 }
 
 x-login #byline,
 x-login-verify #byline {
 	margin-top: 0;
+	color: var(--text-2);
 }
 
 x-login form,
 x-login-verify form {
-	align-items: left;
+	align-items: stretch;
 	text-align: left;
 }
 
-/* Shared auth and magic link confirmation screen */
+x-login .remember-label {
+	font-size: 0.875rem;
+	text-transform: none;
+	letter-spacing: normal;
+	font-weight: 400;
+	color: var(--text);
+}
+
+x-login-verify #factor-options {
+	width: 100%;
+	margin-top: 0.5rem;
+}
+
+x-login-verify .factor-btn {
+	align-items: flex-start;
+	text-align: left;
+	width: 100%;
+}
+
 .auth-page {
 	display: flex;
 	flex-direction: column;
@@ -39,8 +58,8 @@ x-login-verify form {
 	width: 100%;
 	gap: 1.25rem;
 	padding: 1.5rem;
-	border-radius: 0.5rem;
-	background-color: var(--bg-2);
+	border-radius: var(--radius);
+	background-color: var(--bg-1);
 	border: 1px solid var(--border);
 }
 
@@ -55,9 +74,9 @@ x-login-verify form {
 	display: flex;
 	flex-direction: column;
 	gap: 0.5rem;
-	padding: 0.75rem 1rem;
-	border-radius: var(--button-border-radius);
-	background-color: var(--bg);
+	padding: 0.85rem 1rem;
+	border-radius: var(--radius);
+	background-color: var(--bg-2);
 	border: 1px solid var(--border);
 	font-size: 0.85rem;
 }
@@ -65,12 +84,12 @@ x-login-verify form {
 .warning-box {
 	display: flex;
 	align-items: flex-start;
-	gap: 0.5rem;
-	padding: 0.75rem 1rem;
-	border-radius: var(--button-border-radius);
-	background-color: light-dark(#fff3cd, #332701);
-	border: 1px solid light-dark(#ffeeba, #664d03);
-	color: light-dark(#856404, #ffda6a);
+	gap: 0.65rem;
+	padding: 0.85rem 1rem;
+	border-radius: var(--radius);
+	background-color: light-dark(oklch(0.96 0.03 75), oklch(0.22 0.04 75));
+	border: 1px solid light-dark(oklch(0.84 0.08 75), oklch(0.35 0.08 75));
+	color: var(--signal-warning);
 	font-size: 0.85rem;
-	line-height: 1.4;
+	line-height: 1.45;
 }

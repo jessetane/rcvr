@@ -10,11 +10,14 @@ class AgentNew extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `
 			<div class="column narrow top">
-				<h1 id="title">Create New Agent</h1>
-				<p class="small muted" style="margin-top:-0.5rem; margin-bottom:1rem;">
-					Configure a voice and SMS AI receptionist in sandbox mode. Test it instantly in your browser before choosing a live phone number.
-				</p>
-				<form id="new-agent-form" class="column tight">
+				<div class="column tight settings-section">
+					<a href="/agents" class="small muted unstyled">← All Agents</a>
+					<h1 id="title">Create New Agent</h1>
+					<p class="small muted">
+						Configure a voice and SMS AI receptionist in sandbox mode. Test it instantly in your browser before choosing a live phone number.
+					</p>
+				</div>
+				<form id="new-agent-form" class="column settings-section">
 					<div class="field">
 						<label for="agent-name">Agent Name</label>
 						<input type="text" id="agent-name" name="name" placeholder="e.g. Acme Receptionist" required>
@@ -25,20 +28,20 @@ class AgentNew extends HTMLElement {
 					</div>
 					<div class="field">
 						<label>Choose a Starter Template</label>
-						<div id="templates-list" class="column tight" style="margin-top:0.25rem;">
+						<div id="templates-list" class="column tight">
 							<div class="small muted">Loading templates...</div>
 						</div>
 					</div>
-					<div id="template-preview" class="column tight" style="margin-top:0.5rem; padding:0.75rem; border:1px solid var(--border); border-radius:var(--button-border-radius); background:var(--input-bg);">
+					<div id="template-preview" class="details-box column tight">
 						<div class="bold" id="preview-title">Template Details</div>
 						<div class="small muted" id="preview-desc"></div>
-						<div class="small" style="margin-top:0.25rem;"><strong>First Greeting:</strong> <span id="preview-greeting" class="muted"></span></div>
-						<details style="margin-top:0.25rem;">
+						<div class="small"><strong>First Greeting:</strong> <span id="preview-greeting" class="muted"></span></div>
+						<details>
 							<summary class="small bold muted pointer">View Default System Prompt</summary>
-							<div id="preview-prompt" class="small muted" style="white-space:pre-wrap; margin-top:0.25rem; max-height:160px; overflow-y:auto; font-family:monospace;"></div>
+							<pre id="preview-prompt" class="small muted mono"></pre>
 						</details>
 					</div>
-					<div class="row spread centerY tight" style="margin-top:1rem;">
+					<div class="row spread centerY tight">
 						<a href="/agents" class="button short">Cancel</a>
 						<button type="submit" id="submit-btn" class="positive short">Create Agent</button>
 					</div>
@@ -77,8 +80,6 @@ class AgentNew extends HTMLElement {
 		for (const t of tList) {
 			const label = document.createElement('label')
 			label.className = 'row centerY spread tight pointer option'
-			label.style.padding = '0.4rem 0.5rem'
-			label.style.borderRadius = 'var(--button-border-radius)'
 			const left = document.createElement('div')
 			left.className = 'row centerY tight'
 			const radio = document.createElement('input')
@@ -123,7 +124,6 @@ class AgentNew extends HTMLElement {
 	async handleSubmit (e) {
 		e.preventDefault()
 		if (this.busy) return
-		const formEl = this.querySelector('#new-agent-form')
 		const name = (this.querySelector('#agent-name').value || '').trim() || this.templates.find(t => t.id === this.selectedTemplate)?.name || 'New Agent'
 		const description = (this.querySelector('#agent-description').value || '').trim()
 		this.busy = true

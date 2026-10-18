@@ -1,18 +1,32 @@
-x-account > * {
-	max-width: 768px;
+x-account #account-form,
+x-account #merge-banner {
+	max-width: var(--form-max-width);
 }
 
 x-account .card {
-	padding: 1rem;
-	border: 1px solid var(--input-border);
-	border-radius: var(--button-border-radius);
-	background-color: var(--bg-2);
+	padding: 1rem 1.25rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background-color: var(--bg-1);
+}
+
+x-account #identities-list,
+x-account #sessions #index {
+	gap: 0;
+	border-radius: var(--radius);
+	overflow: hidden;
 }
 
 x-account #identities-list > *,
 x-account #sessions #index > * {
-	padding: 1rem;
+	padding: 1rem 1.25rem;
 	align-items: center;
-	border: 1px solid var(--input-border);
-	border-radius: var(--button-border-radius);
+	border: 1px solid var(--border);
+	border-bottom: 0;
+	background-color: var(--bg-1);
+}
+
+x-account #identities-list > *:last-child,
+x-account #sessions #index > *:last-child {
+	border-bottom: 1px solid var(--border);
 }

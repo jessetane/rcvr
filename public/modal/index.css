@@ -1,48 +1,45 @@
 .modal {
-  position: fixed;
-  z-index: 900;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  transition: opacity 0.35s;
-  background-color: light-dark(rgba(0,0,0,0.25), rgba(0,0,0,0.65));
-  display: flex;
-  justify-content: center;
+	position: fixed;
+	z-index: 900;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	transition: opacity 0.25s ease;
+	background-color: light-dark(oklch(0.15 0.004 260 / 0.35), oklch(0.08 0.004 260 / 0.72));
+	display: flex;
+	justify-content: center;
 }
 
 .modal.hide {
-  opacity: 0;
+	opacity: 0;
 }
 
 .modal #scroller {
 	display: flex;
 	width: 100%;
 	max-height: 100%;
-  overflow: auto;
-  padding: 1.5rem;
+	overflow: auto;
+	padding: 1.5rem;
 }
 
 .modal #outer {
-  position: relative;
-  background-color: var(--bg);
-  box-shadow: 0 0 20px rgba(0,0,0,0.25);
-  transition: transform 0.35s;
-	margin-left: auto;
-	margin-right: auto;
-  margin-top: auto;
-  margin-bottom: auto;
-  border-radius: 10px;
+	position: relative;
+	background-color: var(--bg-1);
+	box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
+	transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+	margin: auto;
+	border-radius: var(--radius);
 	border: 1px solid var(--border);
-  width: 100%;
-  max-width: 480px;
+	width: 100%;
+	max-width: 520px;
 }
 
 .modal #inner {
-  height: 100%;
-  padding: 2rem;
-	padding-top: 3rem;
-  overflow-y: auto;
+	height: 100%;
+	padding: 1.75rem;
+	padding-top: 2.5rem;
+	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
 	gap: 1rem;
@@ -60,22 +57,43 @@
 }
 
 .modal.hide #outer {
-  transform: scale3d(0.9,0.9,1);
+	transform: scale3d(0.96, 0.96, 1);
 }
 
 .modal iframe {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
+	display: block;
+	width: 100%;
+	height: 100%;
+	border: 0;
 }
 
 .modal #close {
-  position: absolute;
-  top: 0rem;
-  right: 0rem;
-  cursor: pointer;
-  padding: 1rem;
-	line-height: 1rem;
-	font-size: 1rem;
+	position: absolute;
+	top: 0;
+	right: 0;
+	cursor: pointer;
+	padding: 0.85rem 1.15rem;
+	line-height: 1;
+	font-size: 0.95rem;
+	color: var(--text-muted);
+	transition: color 0.12s ease;
+}
+
+.modal #close:hover {
+	color: var(--text-strong);
+}
+
+.activation-modal #area-code-input {
+	max-width: 140px;
+}
+
+.activation-modal #numbers-container {
+	max-height: 180px;
+	overflow-y: auto;
+}
+
+.activation-modal .modal-footer {
+	border-top: 1px solid var(--border);
+	padding-top: 1rem;
+	margin-top: 0.25rem;
 }

@@ -42,7 +42,6 @@ function renderVoiceSchema (container, schema, currentProvider, savedSettings) {
 			label.textContent = item.label
 			const valSpan = document.createElement('span')
 			valSpan.className = 'small muted schema-slider-val'
-			valSpan.style.marginLeft = 'auto'
 			valSpan.textContent = val
 			row.appendChild(label)
 			row.appendChild(valSpan)
@@ -167,13 +166,13 @@ class AgentSettings extends HTMLElement {
 						</div>
 					</div>
 					<div class="field">
-						<div class="row centerY"><label for="voice_speed">Voice Speed</label><span id="voice-speed-label" class="small muted" style="margin-left:auto;">Normal (1.0x)</span></div>
+						<div class="row centerY"><label for="voice_speed">Voice Speed</label><span id="voice-speed-label" class="small muted">Normal (1.0x)</span></div>
 						<input type="range" id="voice_speed" name="voice_speed" min="-1" max="1" step="0.05" value="0">
 					</div>
 					<div id="voice-settings-wrapper" class="column tight">
 						<details id="voice-advanced-details">
 							<summary class="bold pointer muted small">Advanced Voice Settings</summary>
-							<div id="voice-schema-container" class="column tight" style="margin-top: 0.75rem;"></div>
+							<div id="voice-schema-container" class="column tight"></div>
 						</details>
 					</div>
 					<div class="actions">
@@ -490,10 +489,10 @@ class AgentSettings extends HTMLElement {
 				$list: {
 					key: 'id',
 					items: mcpServers,
-					createElement: () => hb(`<div class="row centerY mcp-row">
-	<div class="column tight" style="margin-right:auto;">
+					createElement: () => hb(`<div class="row centerY spread mcp-row">
+	<div class="column tight">
 		<div id="name" class="bold"></div>
-		<div id="url" class="small muted"></div>
+		<div id="url" class="small muted mono"></div>
 	</div>
 	<div class="row tight">
 		<button id="mcp-delete" type="button" class="small negative pre">Disconnect</button>

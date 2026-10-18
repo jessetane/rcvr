@@ -1,0 +1,33 @@
+x-terms > .column,
+x-privacy > .column {
+	max-width: var(--form-max-width);
+	margin-left: auto;
+	margin-right: auto;
+}
+
+x-terms h2,
+x-privacy h2 {
+	margin-top: 1rem;
+	padding-top: 1rem;
+	border-top: 1px solid var(--border-subtle);
+}
+
+x-terms p,
+x-privacy p,
+x-privacy li {
+	line-height: 1.65;
+	color: var(--text);
+}
+
+x-privacy ul {
+	margin: 0;
+	padding-left: 1.25rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+}
+
+x-privacy ul ul {
+	margin-top: 0.5rem;
+	margin-bottom: 0.5rem;
+}

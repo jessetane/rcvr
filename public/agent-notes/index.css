@@ -2,15 +2,16 @@ x-agent-notes {
 	display: block;
 }
 
-x-agent-notes > * {
-	max-width: 640px;
+x-agent-notes #creation-card,
+x-agent-notes #notes-container {
+	max-width: var(--form-max-width);
 }
 
 x-agent-notes #creation-card {
-	padding: 1rem;
+	padding: 1rem 1.25rem;
 	border: 1px solid var(--border);
-	border-radius: var(--button-border-radius);
-	background-color: var(--input-bg);
+	border-radius: var(--radius);
+	background-color: var(--bg-1);
 	gap: 0.75rem;
 }
 
@@ -20,17 +21,32 @@ x-agent-notes #note-content {
 	min-height: 4rem;
 }
 
+x-agent-notes #index {
+	gap: 0;
+	border-radius: var(--radius);
+	overflow: hidden;
+}
+
 x-agent-notes .index-row {
-	padding: 1rem;
+	padding: 1rem 1.25rem;
 	border: 1px solid var(--border);
-	border-radius: var(--button-border-radius);
-	background-color: var(--input-bg);
+	border-bottom: 0;
+	background-color: var(--bg-1);
 	column-gap: 1.5rem;
+}
+
+x-agent-notes .index-row:last-child {
+	border-bottom: 1px solid var(--border);
 }
 
 x-agent-notes #index #meta {
 	flex-grow: 1;
 	flex-basis: 100%;
+}
+
+x-agent-notes #index #content {
+	word-break: break-word;
+	color: var(--text-strong);
 }
 
 @media (min-width: 768px) {

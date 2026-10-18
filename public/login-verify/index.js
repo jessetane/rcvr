@@ -9,15 +9,15 @@ class LoginVerify extends HTMLElement {
 			<div class="column hidden">
 				<h1 id="title">Verify</h1>
 				<p id="byline" class="text"></p>
-				<div id="factor-options" class="column tight" style="display: none; width: 100%; margin-top: 1rem; gap: 0.5rem;"></div>
+				<div id="factor-options" class="column tight hidden"></div>
 				<form id="code-form">
 					<div class="field">
 						<label for="code">Security Code</label>
-						<input id="code" name="code" type="text" pattern="[0-9]{6}" placeholder="123456" required autofocus inputmode="numeric">
+						<input id="code" class="mono" name="code" type="text" pattern="[0-9]{6}" placeholder="123456" required autofocus inputmode="numeric">
 					</div>
 					<button class="positive" type="submit">Verify</button>
-					<a href="#" id="switch-factor" style="align-self: center; margin-top: 0.5rem; display: none;">Choose a different verification method</a>
-					<a href="/login" id="back-to-login" style="align-self: center; margin-top: 0.5rem;">Back to sign in</a>
+					<a href="#" id="switch-factor" class="align-center small hidden">Choose a different verification method</a>
+					<a href="/login" id="back-to-login" class="align-center small">Back to sign in</a>
 				</form>
 			</div>
 		`
@@ -157,17 +157,17 @@ class LoginVerify extends HTMLElement {
 		if (showOptions) {
 			titleEl.textContent = isMerge ? 'Merge Account: Two-Factor Verification' : 'Two-Factor Verification'
 			bylineEl.textContent = `Select an identity to verify factor ${(session.verifiedCount || 0) + 1} of ${session.requiredFactors}:`
-			optionsEl.style.display = 'flex'
-			formEl.style.display = 'none'
+			optionsEl.classList.remove('hidden')
+			formEl.classList.add('hidden')
 			optionsEl.innerHTML = pendingIdentities.map(ident => `
-				<button type="button" class="secondary factor-btn" data-id="${ident.id}" style="justify-content: flex-start; text-align: left;" ${this.busy ? 'disabled' : ''}>
-					${ident.provider === 'phone' ? '📱 SMS to ' : '✉️ Email to '}<strong>${ident.masked}</strong>
+				<button type="button" class="secondary factor-btn" data-id="${ident.id}" ${this.busy ? 'disabled' : ''}>
+					<span>${ident.provider === 'phone' ? 'SMS to ' : 'Email to '}<strong>${ident.masked}</strong></span>
 				</button>
 			`).join('')
 			return
 		}
-		optionsEl.style.display = 'none'
-		formEl.style.display = 'flex'
+		optionsEl.classList.add('hidden')
+		formEl.classList.remove('hidden')
 		if (submitBtn) submitBtn.disabled = this.busy
 		if (isPendingMfa) {
 			titleEl.textContent = isMerge
@@ -179,7 +179,7 @@ class LoginVerify extends HTMLElement {
 				? `We've sent a sign-in link and 6-digit code to <strong>${target}</strong>. Click the link in your email to approve, or enter the code below.`
 				: `We've sent a 6-digit code to <strong>${target}</strong>. It expires in 10 minutes.`
 			if (switchLink) {
-				switchLink.style.display = pendingIdentities.length > 1 ? 'block' : 'none'
+				switchLink.classList.toggle('hidden', pendingIdentities.length <= 1)
 			}
 		} else {
 			titleEl.textContent = 'Verify'
@@ -188,7 +188,7 @@ class LoginVerify extends HTMLElement {
 			bylineEl.innerHTML = isEmail
 				? `We've sent a sign-in link and 6-digit code to <strong>${identifier}</strong>. Click the link in your email to approve, or enter the code below.`
 				: `We've sent a 6-digit code to <strong>${identifier}</strong>. It expires in 10 minutes.`
-			if (switchLink) switchLink.style.display = 'none'
+			if (switchLink) switchLink.classList.add('hidden')
 		}
 	}
 }

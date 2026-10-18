@@ -243,7 +243,7 @@ class AgentNotes extends HTMLElement {
 					createElement: () => hb(`
 						<div class="row centerY index-row wrap">
 							<div id="meta" class="column tight">
-								<div id="content" style="word-break: break-word;"></div>
+								<div id="content"></div>
 								<div class="row tight centerY wrap small muted">
 									<span id="author"></span>
 									<span id="expiry"></span>

@@ -6,14 +6,14 @@ class AgentsIndex extends HTMLElement {
 		this.innerHTML = `
 			<div class="column narrow top">
 				<div class="content">
-					<div class="row spread centerY wrap tight" style="margin-bottom:1rem;">
+					<div class="row spread centerY wrap tight">
 						<h1 id=title>My Agents</h1>
 						<a href="/agents/new" class="button positive short">+ New Agent</a>
 					</div>
-					<div id="empty-state" class="column tight hidden" style="padding:1.5rem; text-align:center; border:1px dashed var(--border); border-radius:var(--button-border-radius);">
+					<div id="empty-state" class="column tight hidden">
 						<div class="bold">No agents yet</div>
-						<div class="small muted" style="margin-bottom:0.75rem;">Create your first voice & SMS agent in seconds using a starter template.</div>
-						<a href="/agents/new" class="button positive short align-center" style="align-self:center;">Create Your First Agent</a>
+						<div class="small muted">Create your first voice & SMS agent in seconds using a starter template.</div>
+						<a href="/agents/new" class="button positive short align-center">Create Your First Agent</a>
 					</div>
 					<div id="index" class="column tight"></div>
 				</div>
@@ -48,13 +48,13 @@ class AgentsIndex extends HTMLElement {
 				$list: {
 					key: 'id',
 					items: agentsList,
-					createElement: () => hb(`<a class="button row">
+					createElement: () => hb(`<a class="agent-card row centerY spread">
 	<div id=left class="column tight">
 		<h3 id="name"></h3>
 		<div id="description" class="small muted"></div>
 	</div>
 	<div id=right class="column tight">
-		<div id=member-count></div>
+		<div id=member-count class="mono bold"></div>
 		<div class="small muted">members on-call</div>
 	</div>
 </a>`),
@@ -68,7 +68,7 @@ class AgentsIndex extends HTMLElement {
 							'#description': agent.description,
 							'#member-count': members
 								? `${membersOnCall} / ${membersTotal}`
-								: '...',
+								: '...'
 						})
 					}
 				}

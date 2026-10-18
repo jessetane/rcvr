@@ -7,7 +7,7 @@ class Account extends HTMLElement {
 	connectedCallback () {
 		this.innerHTML = `<div class="column top">
 	<h1>My account</h1>
-	<div id="merge-banner" class="warning-box row centerY spread hidden" style="margin-bottom: 1rem; width: 100%;"></div>
+	<div id="merge-banner" class="warning-box row centerY spread hidden"></div>
 	<form id="account-form">
 		<div id="identities-section" class="column tight">
 			<div class="row spread centerY">
@@ -28,7 +28,7 @@ class Account extends HTMLElement {
 		</div>
 		<div id="sessions" class="column tight">
 			<label>Sessions</label>
-			<div id="index" class="column tight" style="font-size: 0.9rem"></div>
+			<div id="index" class="column tight"></div>
 		</div>
 	</form>
 </div>`
@@ -164,7 +164,7 @@ class Account extends HTMLElement {
 		modal.content = hb(`<div class="column">
 	<h2 id="modal-title">Add Identity</h2>
 	<form id="add-identity-form">
-		<div id="request-fields" class="column tight">
+		<div id="request-fields" class="column">
 			<div class="field">
 				<label for="id-provider">Identity Type</label>
 				<select id="id-provider" name="provider">
@@ -183,16 +183,16 @@ class Account extends HTMLElement {
 					<option value="call">Phone Call</option>
 				</select>
 			</div>
-			<button type="submit" class="positive" style="margin-top:0.5rem;">Send Verification Code</button>
+			<button type="submit" class="positive">Send Verification Code</button>
 		</div>
-		<div id="verify-fields" class="column tight hidden">
+		<div id="verify-fields" class="column hidden">
 			<p class="small muted" id="verify-desc"></p>
 			<div class="field">
 				<label for="id-code">6-Digit Verification Code</label>
-				<input type="text" id="id-code" name="code" pattern="[0-9]{6}" inputmode="numeric" placeholder="123456">
+				<input type="text" id="id-code" class="mono" name="code" pattern="[0-9]{6}" inputmode="numeric" placeholder="123456">
 			</div>
-			<button type="submit" class="positive" style="margin-top:0.5rem;">Verify & Link</button>
-			<button type="button" id="back-to-request" class="link small" style="align-self:center;margin-top:0.5rem;">Change identifier</button>
+			<button type="submit" class="positive">Verify & Link</button>
+			<button type="button" id="back-to-request" class="link small align-center">Change identifier</button>
 		</div>
 	</form>
 </div>`)
@@ -309,11 +309,10 @@ class Account extends HTMLElement {
 			if (session?.value?.merging && !session?.value?.complete) {
 				bannerEl.classList.remove('hidden')
 				bannerEl.innerHTML = `
-					<div class="row centerY tight" style="flex: 1;">
-						<span>⚠️</span>
+					<div class="row centerY tight">
 						<div><strong>Account merge in progress:</strong> Additional verification is required to complete linking this account (Factor ${(session.value.verifiedCount || 0) + 1} of ${session.value.requiredFactors}).</div>
 					</div>
-					<div class="row tight centerY" style="margin-left: 1rem;">
+					<div class="row tight centerY">
 						<a href="/login/verify${session.value.session_id ? `?session_id=${encodeURIComponent(session.value.session_id)}` : ''}" class="button small">Resume</a>
 						<button type="button" id="cancel-merge" class="negative small">Cancel</button>
 					</div>
@@ -358,10 +357,10 @@ class Account extends HTMLElement {
 				$list: {
 					key: 'id',
 					items: identities,
-					createElement: () => hb(`<div class="row centerY identity-row wrap">
-	<div class="column tight" style="margin-right:auto;">
+					createElement: () => hb(`<div class="row centerY spread identity-row wrap">
+	<div class="column tight">
 		<div class="row tight centerY">
-			<div id="ident-name" class="bold"></div>
+			<div id="ident-name" class="bold mono"></div>
 			<div id="badge-profile" class="badge profile caps">Profile</div>
 			<div id="badge-contact" class="badge caps">Contact</div>
 		</div>
@@ -397,8 +396,8 @@ class Account extends HTMLElement {
 				$list: {
 					key: 'id',
 					items: sessions,
-					createElement: () => hb(`<div class="row centerY wrap">
-	<div class="column tight" style="margin-right:auto;">
+					createElement: () => hb(`<div class="row centerY spread wrap">
+	<div class="column tight">
 		<div class="row tight centerY">
 			<div id="device" class="bold"></div>
 			<div id="badge-current" class="badge profile caps">This session</div>
