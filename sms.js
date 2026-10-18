@@ -4,7 +4,7 @@ import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 import db from './db.js'
 import { parseDate, getAppName, resolveTemplate } from './util.js'
-import { describeImage, generateWithRetry, createChatModel, mapToolsToGemini } from './ai.js'
+import { describeImage, generateWithRetry, createChatModel, mapToolsToGemini, SECURITY_PROMPT_SECTION, ALLOWED_MEDIA_MIMES, MAX_MEDIA_BYTES, sanitizeXmlContent } from './ai.js'
 import { summarizeInteraction, getFormattedRecentHistory, getActiveVoiceInteraction, insertMessage, getMessages, isLatest } from './interactions.js'
 import { sendSms as twilioSendSms, bridgeCall, normalizePhone, fetchTwilioMedia, generateTestPhone, isTestPhone } from './phone.js'
 import { notifyChange } from './events.js'
@@ -35,23 +35,7 @@ const activeTurns = new Set()
 
 function getExtensionFromMime (mimeType = '') {
 	const clean = mimeType.split(';')[0].trim().toLowerCase()
-	switch (clean) {
-		case 'image/jpeg':
-		case 'image/jpg':
-			return '.jpg'
-		case 'image/png':
-			return '.png'
-		case 'image/gif':
-			return '.gif'
-		case 'image/webp':
-			return '.webp'
-		case 'image/heic':
-			return '.heic'
-		case 'image/svg+xml':
-			return '.svg'
-		default:
-			return '.jpg'
-	}
+	return ALLOWED_MEDIA_MIMES[clean] || null
 }
 
 function hasSentComplianceDisclosure (agentId, callerPhone) {
@@ -177,9 +161,21 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 	const rawAgentId = data.agent_id || data.agentId
 	const rawUserId = data.user_id || data.userId
 	const body = (data.Body || data.body || data.message || '').trim()
-	const numMedia = parseInt(data.NumMedia || data.num_media || '0', 10) || 0
+	const inlineMedia = Array.isArray(data.media) ? data.media : (data.media && typeof data.media === 'object' ? [data.media] : [])
+	const numMedia = (parseInt(data.NumMedia || data.num_media || '0', 10) || 0) + inlineMedia.length
 	if ((!rawFrom && !rawAgentId) || (!rawTo && !rawAgentId) || (!body && numMedia === 0)) {
 		return { ok: false, error: 'missing_fields' }
+	}
+	for (const item of inlineMedia) {
+		const mime = (item?.content_type || item?.mimeType || item?.type || '').split(';')[0].trim().toLowerCase()
+		if (!getExtensionFromMime(mime)) {
+			return { ok: false, error: `unsupported_media_type: ${mime || 'unknown'}` }
+		}
+		const b64 = String(item?.data || '').replace(/^data:[^;]+;base64,/, '')
+		const approxBytes = Math.floor((b64.length * 3) / 4)
+		if (!b64 || approxBytes > MAX_MEDIA_BYTES) {
+			return { ok: false, error: 'media_too_large' }
+		}
 	}
 	let agent = null
 	let agentPhone = null
@@ -278,14 +274,19 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 		if (!fs.existsSync(MEDIA_DIR)) {
 			fs.mkdirSync(MEDIA_DIR, { recursive: true })
 		}
-		for (let i = 0; i < numMedia; i++) {
+		const twilioMediaCount = parseInt(data.NumMedia || data.num_media || '0', 10) || 0
+		for (let i = 0; i < twilioMediaCount; i++) {
 			const mediaUrl = data[`MediaUrl${i}`] || data[`media_url_${i}`] || (i === 0 ? data.MediaUrl : null)
 			let mediaType = data[`MediaContentType${i}`] || data[`media_content_type_${i}`] || (i === 0 ? data.MediaContentType : null) || 'image/jpeg'
 			if (mediaUrl) {
 				try {
 					const { buffer, contentType } = await fetchTwilioMedia(mediaUrl)
-					if (contentType) mediaType = contentType
+					if (contentType) mediaType = contentType.split(';')[0].trim().toLowerCase()
 					const ext = getExtensionFromMime(mediaType)
+					if (!ext || buffer.length > MAX_MEDIA_BYTES) {
+						console.warn(`[SMS] Rejected unsupported or oversized media (${mediaType}, ${buffer.length} bytes)`)
+						continue
+					}
 					const filename = `mms_${crypto.randomBytes(12).toString('hex')}${ext}`
 					const filePath = path.join(MEDIA_DIR, filename)
 					await fs.promises.writeFile(filePath, buffer)
@@ -303,6 +304,31 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 				} catch (err) {
 					console.error(`[SMS] Failed to process media attachment ${mediaUrl}:`, err.message)
 				}
+			}
+		}
+		for (const item of inlineMedia) {
+			try {
+				const mediaType = (item.content_type || item.mimeType || item.type || '').split(';')[0].trim().toLowerCase()
+				const ext = getExtensionFromMime(mediaType)
+				const b64 = String(item.data || '').replace(/^data:[^;]+;base64,/, '')
+				const buffer = Buffer.from(b64, 'base64')
+				if (!ext || !buffer.length || buffer.length > MAX_MEDIA_BYTES) continue
+				const filename = `mms_${crypto.randomBytes(12).toString('hex')}${ext}`
+				const filePath = path.join(MEDIA_DIR, filename)
+				await fs.promises.writeFile(filePath, buffer)
+				const description = await describeImage(buffer, mediaType)
+				insertMessage({
+					interaction_id: targetInteraction.id,
+					channel: 'sms',
+					role: 'user',
+					type: 'image',
+					content: description,
+					media_url: `/api/media/${filename}`,
+					media_type: mediaType,
+					time_offset_seconds: timeOffset
+				})
+			} catch (err) {
+				console.error('[SMS] Failed to process inline media attachment:', err.message)
 			}
 		}
 	}
@@ -453,6 +479,7 @@ function buildSmsSystemPrompt (agent, callerPhone = null, interactionId = null) 
 	}
 	basePrompt = resolveTemplate(basePrompt, agentContext, { preserveUnknown: true })
 	if (basePrompt) sections.push(basePrompt)
+	sections.push(SECURITY_PROMPT_SECTION)
 	sections.push(`## SMS Text Channel Guidelines
 - You are communicating with the user via SMS text messages.
 - Be concise, friendly, and direct. Keep your responses short (1 to 3 sentences maximum) so they fit standard text message formatting.
@@ -498,6 +525,15 @@ async function buildTools (agent) {
 	])
 }
 
+function formatSmsMessageContent (m) {
+	const safe = sanitizeXmlContent(m.content)
+	if (m.type === 'image') {
+		const mimeAttr = m.media_type ? ` mime="${sanitizeXmlContent(m.media_type)}"` : ''
+		return `<attachment_description trust="untrusted_caller_data"${mimeAttr}>${safe}</attachment_description>`
+	}
+	return safe
+}
+
 function messagesToGeminiContents (messages = []) {
 	const validMessages = messages.filter(m => (m.type === 'text' || m.type === 'image') && m.content)
 	if (validMessages.length === 0) {
@@ -508,8 +544,9 @@ function messagesToGeminiContents (messages = []) {
 	let currentTexts = []
 	for (const m of validMessages) {
 		const role = m.role === 'user' ? 'user' : 'model'
+		const formattedText = formatSmsMessageContent(m)
 		if (role === currentRole) {
-			currentTexts.push(m.content)
+			currentTexts.push(formattedText)
 		} else {
 			if (currentRole && currentTexts.length > 0) {
 				contents.push({
@@ -518,7 +555,7 @@ function messagesToGeminiContents (messages = []) {
 				})
 			}
 			currentRole = role
-			currentTexts = [m.content]
+			currentTexts = [formattedText]
 		}
 	}
 	if (currentRole && currentTexts.length > 0) {

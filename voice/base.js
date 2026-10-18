@@ -1,4 +1,5 @@
 import { request, resolveTemplate } from '../util.js'
+import { SECURITY_PROMPT_SECTION } from '../ai.js'
 
 export { VoiceProvider }
 
@@ -46,6 +47,7 @@ class VoiceProvider {
 			basePrompt = resolveTemplate(basePrompt, this.getAgentContext(options), { preserveUnknown: true })
 			sections.push(basePrompt)
 		}
+		sections.push(SECURITY_PROMPT_SECTION)
 		const members = options.all_members || options.on_call_members || []
 		if (members.length > 0) {
 			const staffList = members.map(m => {

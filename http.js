@@ -60,7 +60,7 @@ function sendIndexHtml (req, res) {
 	}
 }
 
-const MAX_BODY_BYTES = 2 * 1024 * 1024
+const MAX_BODY_BYTES = 8 * 1024 * 1024
 
 function readBody (req, maxBytes = MAX_BODY_BYTES) {
 	return new Promise((resolve, reject) => {

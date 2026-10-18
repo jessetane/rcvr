@@ -329,7 +329,8 @@ class InteractionDetail extends HTMLElement {
 								<div class=bubble>
 									<span class="badge sms caps msg-sms-tag align-start hidden">SMS</span>
 									<a class="media-link hidden" target="_blank" rel="noopener">
-										<img class="media-img" />
+										<img class="media-img hidden" />
+										<span class="media-file badge caps hidden"></span>
 									</a>
 									<span class=content></span>
 								</div>
@@ -374,15 +375,17 @@ class InteractionDetail extends HTMLElement {
 							})
 							return
 						}
-						const isImage = item.type === 'image' || !!item.media_url
+						const hasMedia = item.type === 'image' || !!item.media_url
+						const isVisualImage = Boolean(item.media_url && (!item.media_type || item.media_type.startsWith('image/')))
 						const isSms = item.channel === 'sms'
 						const isUser = item.role === 'user'
+						const fileTypeLabel = item.media_type ? item.media_type.split('/').pop().toUpperCase() : 'FILE'
 						hb(el, {
 							$class: {
 								agent: !isUser,
 								user: isUser,
 								'is-sms': isSms,
-								'has-media': isImage
+								'has-media': hasMedia
 							},
 							'.msg-sms-tag': {
 								$class: { hidden: !item.isVoiceCallSms }
@@ -392,10 +395,15 @@ class InteractionDetail extends HTMLElement {
 								$attr: { href: item.media_url || '#' }
 							},
 							'.media-img': {
+								$class: { hidden: !isVisualImage },
 								$attr: {
-									src: item.media_url || '',
+									src: isVisualImage ? (item.media_url || '') : '',
 									alt: item.text || 'Attached image'
 								}
+							},
+							'.media-file': {
+								$class: { hidden: !item.media_url || isVisualImage },
+								$text: `Open ${fileTypeLabel} ↗`
 							},
 							'.content': {
 								$text: item.text || '…'

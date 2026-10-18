@@ -144,17 +144,20 @@ export function registerInteractionRoutes () {
 		}
 	})
 	addRoute('POST', '/api/agents/:agentId/interactions', async ({ params, body, userId }) => {
-		const channel = body?.channel || (body?.message ? 'sms' : 'voice')
+		const hasMedia = Array.isArray(body?.media) ? body.media.length > 0 : Boolean(body?.media && typeof body.media === 'object')
+		const channel = body?.channel || ((body?.message || hasMedia) ? 'sms' : 'voice')
 		const callerPhone = body?.caller_phone || body?.callerPhone || null
 		if (channel === 'sms') {
-			if (!body?.message || typeof body.message !== 'string' || !body.message.trim()) {
-				const err = new Error('message text is required')
+			const hasMessage = typeof body?.message === 'string' && body.message.trim().length > 0
+			if (!hasMessage && !hasMedia) {
+				const err = new Error('message text or media attachment is required')
 				err.status = 400
 				throw err
 			}
 			const result = await sms.handleInboundSms({
 				agent_id: params.agentId,
-				message: body.message,
+				message: hasMessage ? body.message : '',
+				media: body?.media || undefined,
 				caller_phone: callerPhone,
 				user_id: userId
 			}, { waitForReply: true })
@@ -177,7 +180,7 @@ export function registerInteractionRoutes () {
 	}, {
 		capability: 'interactions:write',
 		summary: 'Create or continue an in-browser test interaction',
-		description: 'Creates a new in-browser voice call session (channel="voice") or sends an in-browser SMS message turn (channel="sms") with billable=0.',
+		description: 'Creates a new in-browser voice call session (channel="voice") or sends an in-browser SMS/MMS message turn (channel="sms") with billable=0.',
 		params: {
 			agentId: { type: 'string', description: 'Agent ID' }
 		},
@@ -185,8 +188,13 @@ export function registerInteractionRoutes () {
 			body: {
 				type: 'object',
 				properties: {
-					channel: { type: 'string', enum: ['voice', 'sms'], description: 'Interaction channel (defaults to "sms" if message is provided, otherwise "voice")' },
+					channel: { type: 'string', enum: ['voice', 'sms'], description: 'Interaction channel (defaults to "sms" if message or media is provided, otherwise "voice")' },
 					message: { type: 'string', description: 'Message text to send when channel is "sms"' },
+					media: {
+						type: 'array',
+						description: 'Optional array of file attachments ({ content_type, data, filename })',
+						items: { type: 'object' }
+					},
 					caller_phone: { type: 'string', description: 'Optional simulated +1555... test caller phone number' }
 				}
 			}

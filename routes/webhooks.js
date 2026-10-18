@@ -142,8 +142,10 @@ export function registerWebhookRoutes () {
 			'.png': 'image/png',
 			'.gif': 'image/gif',
 			'.webp': 'image/webp',
-			'.svg': 'image/svg+xml',
-			'.heic': 'image/heic'
+			'.heic': 'image/heic',
+			'.pdf': 'application/pdf',
+			'.txt': 'text/plain; charset=utf-8',
+			'.csv': 'text/csv; charset=utf-8'
 		}
 		const contentType = mimeTypes[ext] || 'application/octet-stream'
 		if (!res) {
@@ -152,7 +154,9 @@ export function registerWebhookRoutes () {
 		res.writeHead(200, {
 			'Content-Type': contentType,
 			'Content-Length': stat.size,
-			'Cache-Control': 'private, max-age=86400'
+			'Cache-Control': 'private, max-age=86400',
+			'X-Content-Type-Options': 'nosniff',
+			'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
 		})
 		await new Promise((resolve, reject) => {
 			const stream = fs.createReadStream(filePath)

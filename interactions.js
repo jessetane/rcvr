@@ -1,5 +1,5 @@
 import db from './db.js'
-import { extract } from './ai.js'
+import { extract, sanitizeXmlContent } from './ai.js'
 import { parseDate } from './util.js'
 import { normalizePhone, isTestPhone } from './phone.js'
 import { getProvider } from './voice.js'
@@ -282,7 +282,8 @@ function getInteractionForCaller (agentId, callerPhone, interactionId) {
 
 function formatMessage ({ role, channel, type, text }) {
 	const ch = channel && channel !== 'voice' ? ` [${channel}]` : ''
-	return `${role}${ch}: ${type === 'image' ? `[image: ${text}]` : text}`
+	const safeText = sanitizeXmlContent(text)
+	return `${role}${ch}: ${type === 'image' ? `<attachment_description>${safeText}</attachment_description>` : safeText}`
 }
 
 function formatHistoryText (recentResult) {
@@ -303,7 +304,8 @@ function formatHistoryText (recentResult) {
 		if (hasSummary) {
 			for (const [k, v] of Object.entries(item.summary)) {
 				if (v !== null && v !== undefined && v !== '') {
-					summaryParts.push(`${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`)
+					const rawVal = typeof v === 'object' ? JSON.stringify(v) : String(v)
+					summaryParts.push(`${k}: ${sanitizeXmlContent(rawVal)}`)
 				}
 			}
 		}
@@ -326,7 +328,7 @@ function formatHistoryText (recentResult) {
 	if (lines.length === 0) {
 		return 'No previous interactions found.'
 	}
-	return lines.join('\n')
+	return `<interaction_history trust="untrusted_caller_data">\n${lines.join('\n')}\n</interaction_history>`
 }
 
 function getFormattedRecentHistory (agentId, callerPhone, options = {}) {
@@ -493,7 +495,9 @@ function compileTranscript (messages = []) {
 		.filter(m => (m.type === 'text' || m.type === 'image') && m.content)
 		.map(m => {
 			const channelTag = m.channel && m.channel !== 'voice' ? ` [${m.channel}]` : ''
-			return `${m.role}${channelTag}: ${m.content}`
+			const safeContent = sanitizeXmlContent(m.content)
+			const body = m.type === 'image' ? `<attachment_description>${safeContent}</attachment_description>` : safeContent
+			return `${m.role}${channelTag}: ${body}`
 		})
 		.join('\n')
 }
