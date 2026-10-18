@@ -1,17 +1,56 @@
 import hb from 'hyperbind'
 import state from '../state.js'
-import { request, fmtPhone, escapeHtml } from '../util.js'
+import { request, fmtPhone } from '../util.js'
 import '../agent-activation/index.js'
+
+const ALLOWED_TYPES = new Set([
+	'image/jpeg',
+	'image/jpg',
+	'image/png',
+	'image/gif',
+	'image/webp',
+	'image/heic',
+	'application/pdf',
+	'text/plain',
+	'text/csv'
+])
+
+const MAX_FILE_BYTES = 5 * 1024 * 1024
+
+function computeTestCallerPhone (userId, agentId, offset = 0) {
+	const base = userId ? `${userId}:${agentId}` : String(agentId || 'test')
+	const seed = offset === 0 ? base : `${base}:${offset}`
+	let hash = 0
+	for (let i = 0; i < seed.length; i++) {
+		hash = ((hash << 5) - hash) + seed.charCodeAt(i)
+		hash |= 0
+	}
+	const suffix = 1000000 + (Math.abs(hash) % 9000000)
+	return `+1555${suffix}`
+}
+
+function readFileAsBase64 (file) {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader()
+		reader.onload = () => {
+			const res = String(reader.result || '')
+			const b64 = res.replace(/^data:[^;]+;base64,/, '')
+			resolve(b64)
+		}
+		reader.onerror = () => reject(new Error('Failed to read file'))
+		reader.readAsDataURL(file)
+	})
+}
 
 class AgentTest extends HTMLElement {
 	agentId = null
+	callerSeedOffset = 0
+	testCallerPhone = null
+	voiceInteractionId = null
 	isCalling = false
 	isMuted = false
-	testCallerPhone = null
-	testInteractionId = null
-	voiceInteractionId = null
 	callStartTime = null
-	chatMessages = []
+	pendingFile = null
 	audioContext = null
 	analyser = null
 	mediaStream = null
@@ -25,21 +64,23 @@ class AgentTest extends HTMLElement {
 	constructor () {
 		super()
 		this.render = this.render.bind(this)
-		this.drawWaveform = this.drawWaveform.bind(this)
+		this.updateAnalyserMeter = this.updateAnalyserMeter.bind(this)
 	}
 
 	connectedCallback () {
 		this.innerHTML = `
 			<div class="column">
-				<div class="column tight">
-					<div class="row spread centerY wrap tight">
-						<h2 id="tray-title">Phone & Test</h2>
-						<a id="live-phone-link" class="small bold mono hidden"></a>
-					</div>
-					<div class="small muted row centerY tight wrap">
-						<span>Simulated Caller:</span>
-						<span id="caller-display" class="bold mono pre"></span>
-						<button id="reset-caller-btn" class="short small" type="button" title="Generate a fresh test caller number">New Caller</button>
+				<div class="row spread centerY wrap tight">
+					<h2 id="tray-title">Phone & Test</h2>
+					<a id="live-phone-link" class="small bold mono hidden"></a>
+				</div>
+				<div class="caller-cycler-bar row spread centerY wrap tight">
+					<span class="small muted caps">Caller</span>
+					<div class="caller-cycler row centerY">
+						<button id="caller-prev-btn" class="cycler-btn short small" type="button" title="Previous simulated caller">‹</button>
+						<span id="caller-display" class="bold mono"></span>
+						<span id="caller-seed-badge" class="badge caps mono">0</span>
+						<button id="caller-next-btn" class="cycler-btn short small" type="button" title="Next simulated caller">›</button>
 					</div>
 				</div>
 				<div id="activation-banner" class="test-banner column tight hidden">
@@ -52,49 +93,43 @@ class AgentTest extends HTMLElement {
 					</div>
 					<div class="small muted">Ready to receive live customer calls? Choose a local phone number and plan.</div>
 				</div>
-				<div id="voice-panel" class="test-card column">
+				<div id="voice-panel" class="test-card column tight">
 					<div class="row spread centerY wrap tight">
 						<div class="row centerY tight">
-							<span class="bold">Voice (Mic)</span>
-							<span id="call-status-badge" class="badge caps">Ready</span>
+							<span class="bold">Voice</span>
 							<span id="call-timer" class="small muted mono">00:00</span>
 						</div>
 						<div class="row centerY tight">
 							<button id="mute-btn" class="short small" type="button" disabled>Mute</button>
-							<button id="call-btn" class="positive short small" type="button">Start Voice Test</button>
+							<button id="call-btn" class="positive short small" type="button">Call</button>
 						</div>
 					</div>
-					<canvas id="waveform" class="waveform-canvas" width="600" height="80"></canvas>
+					<div class="meter-track" title="Microphone / audio level">
+						<div id="level-meter-fill" class="meter-fill"></div>
+					</div>
 					<div id="call-error" class="small bold hidden"></div>
-					<div id="call-info" class="small muted">Connect your microphone to the live voice agent without telephony carrier charges.</div>
 				</div>
-				<div id="chat-panel" class="test-card column">
+				<div id="chat-panel" class="test-card column tight">
 					<div class="row spread centerY tight">
-						<div class="column tight">
-							<span class="bold">SMS (Chat)</span>
-							<div class="small muted">Test SMS conversational reasoning, live tool calls, and in-call text messages.</div>
+						<span class="bold">Message</span>
+						<span id="chat-status" class="small muted">SMS &amp; file attachments</span>
+					</div>
+					<form id="chat-form" class="column tight">
+						<div class="row tight">
+							<input id="chat-input" type="text" placeholder="Send a text message..." autocomplete="off">
+							<input id="chat-file-input" type="file" class="hidden" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,application/pdf,text/plain,text/csv">
+							<button id="attach-file-btn" class="short" type="button" title="Attach image, PDF, TXT, or CSV">Attach</button>
+							<button id="send-chat-btn" class="positive short" type="submit">Send</button>
 						</div>
-						<button id="clear-chat-btn" class="short small" type="button">Clear</button>
-					</div>
-					<div id="chat-history" class="test-chat-history column"></div>
-					<form id="chat-form" class="row tight">
-						<input id="chat-input" type="text" placeholder="Type a message to the agent..." autocomplete="off">
-						<button id="send-chat-btn" class="positive short" type="submit">Send</button>
+						<div id="attachment-chip" class="attachment-chip row spread centerY tight hidden">
+							<span id="attachment-name" class="small mono"></span>
+							<button id="remove-attachment-btn" class="short small" type="button">Remove</button>
+						</div>
 					</form>
-				</div>
-				<div id="extracted-panel" class="test-card column">
-					<div class="row spread centerY wrap tight">
-						<div class="bold">Extracted Data & Summary</div>
-						<div id="summary-status" class="small muted">Waiting for interaction...</div>
-					</div>
-					<div id="extracted-fields" class="column tight">
-						<div class="small muted">No structured data extracted yet.</div>
-					</div>
 				</div>
 			</div>
 		`
 		this.initListeners()
-		this.renderChatMessages()
 		state.addEventListener('change', this.render)
 		this.render()
 	}
@@ -108,10 +143,14 @@ class AgentTest extends HTMLElement {
 	initListeners () {
 		this.querySelector('#call-btn').onclick = () => this.toggleCall()
 		this.querySelector('#mute-btn').onclick = () => this.toggleMute()
-		this.querySelector('#reset-caller-btn').onclick = () => this.resetCaller()
-		this.querySelector('#clear-chat-btn').onclick = () => this.clearChat()
+		this.querySelector('#caller-prev-btn').onclick = () => this.stepCallerSeed(-1)
+		this.querySelector('#caller-next-btn').onclick = () => this.stepCallerSeed(1)
 		this.querySelector('#chat-form').onsubmit = (e) => this.handleChatSubmit(e)
 		this.querySelector('#activate-btn').onclick = () => this.openActivationModal()
+		const fileInput = this.querySelector('#chat-file-input')
+		this.querySelector('#attach-file-btn').onclick = () => fileInput.click()
+		fileInput.onchange = (e) => this.handleFileSelect(e)
+		this.querySelector('#remove-attachment-btn').onclick = () => this.clearAttachment()
 	}
 
 	get currentAgentId () {
@@ -126,19 +165,39 @@ class AgentTest extends HTMLElement {
 		document.body.appendChild(modal)
 	}
 
-	resetCaller () {
-		const randomSuffix = Math.floor(1000000 + Math.random() * 9000000)
-		this.testCallerPhone = `+1555${randomSuffix}`
-		this.testInteractionId = null
-		this.chatMessages = []
-		this.renderChatMessages()
+	stepCallerSeed (delta) {
+		this.callerSeedOffset += delta
+		this.testCallerPhone = null
 		this.render()
 	}
 
-	clearChat () {
-		this.testInteractionId = null
-		this.chatMessages = []
-		this.renderChatMessages()
+	handleFileSelect (e) {
+		const file = e.target.files?.[0]
+		if (!file) return
+		const mime = (file.type || '').toLowerCase()
+		if (!ALLOWED_TYPES.has(mime)) {
+			state.log.error('Unsupported file type. Allowed: JPG, PNG, WEBP, GIF, HEIC, PDF, TXT, CSV.')
+			e.target.value = ''
+			return
+		}
+		if (file.size > MAX_FILE_BYTES) {
+			state.log.error('File exceeds 5 MB limit.')
+			e.target.value = ''
+			return
+		}
+		this.pendingFile = file
+		const chip = this.querySelector('#attachment-chip')
+		const nameEl = this.querySelector('#attachment-name')
+		if (nameEl) nameEl.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`
+		if (chip) chip.classList.remove('hidden')
+	}
+
+	clearAttachment () {
+		this.pendingFile = null
+		const fileInput = this.querySelector('#chat-file-input')
+		if (fileInput) fileInput.value = ''
+		const chip = this.querySelector('#attachment-chip')
+		if (chip) chip.classList.add('hidden')
 	}
 
 	async toggleCall () {
@@ -152,7 +211,6 @@ class AgentTest extends HTMLElement {
 	async startVoiceCall () {
 		const agentId = this.currentAgentId
 		if (!agentId) return
-		const statusBadge = this.querySelector('#call-status-badge')
 		const callBtn = this.querySelector('#call-btn')
 		const muteBtn = this.querySelector('#mute-btn')
 		const errorEl = this.querySelector('#call-error')
@@ -160,10 +218,8 @@ class AgentTest extends HTMLElement {
 			errorEl.textContent = ''
 			errorEl.classList.add('hidden')
 		}
-		statusBadge.textContent = 'Connecting...'
-		statusBadge.classList.remove('active', 'danger')
-		statusBadge.classList.add('warning')
 		callBtn.disabled = true
+		callBtn.textContent = 'Connecting...'
 		try {
 			const res = await request(`/api/agents/${agentId}/interactions`, {
 				method: 'POST',
@@ -175,7 +231,6 @@ class AgentTest extends HTMLElement {
 			})
 			const data = await res.json()
 			if (data.interaction_id) {
-				this.testInteractionId = data.interaction_id
 				this.voiceInteractionId = data.interaction_id
 			}
 			if (data.caller_phone) {
@@ -189,14 +244,12 @@ class AgentTest extends HTMLElement {
 			} else if (data.provider === 'elevenlabs' && data.signed_url && !data.mock) {
 				await this.connectElevenLabsWs(data.signed_url, data.dynamic_variables)
 			}
+			state.data.invalidate([`interactions/${agentId}`])
 			callBtn.disabled = false
-			callBtn.textContent = 'End Call'
+			callBtn.textContent = 'End'
 			callBtn.classList.remove('positive')
 			callBtn.classList.add('negative')
 			muteBtn.disabled = false
-			statusBadge.textContent = data.mock ? 'Active (Mock)' : 'Active (Live)'
-			statusBadge.classList.remove('warning', 'danger')
-			statusBadge.classList.add('active')
 			this.startTimer()
 		} catch (err) {
 			console.error('Failed to start voice call:', err)
@@ -223,7 +276,7 @@ class AgentTest extends HTMLElement {
 			if (this.isCalling) this.stopVoiceCall({ error: err instanceof Error ? err : new Error(msg) })
 		})
 		this.retellClient.on('audio', (audioData) => {
-			this.drawSamples(audioData)
+			this.updateSampleMeter(audioData)
 		})
 		await this.retellClient.startCall({
 			accessToken,
@@ -243,7 +296,7 @@ class AgentTest extends HTMLElement {
 		this.analyser = this.audioContext.createAnalyser()
 		this.analyser.fftSize = 256
 		mediaSource.connect(this.analyser)
-		this.drawWaveform()
+		this.updateAnalyserMeter()
 		this.webSocket = new WebSocket(url)
 		this.webSocket.onerror = (err) => {
 			console.error('[VoiceTest] WebSocket error:', err)
@@ -251,7 +304,6 @@ class AgentTest extends HTMLElement {
 			if (this.isCalling) this.stopVoiceCall({ error: new Error('WebSocket connection failed') })
 		}
 		this.webSocket.onopen = () => {
-			console.log('[VoiceTest] Connected to ElevenLabs WebSocket')
 			if (dynamicVariables) {
 				this.webSocket.send(JSON.stringify({
 					type: 'conversation_initiation_client_data',
@@ -337,6 +389,8 @@ class AgentTest extends HTMLElement {
 				method: 'PATCH',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ duration_seconds: durationSeconds })
+			}).then(() => {
+				state.data.invalidate([`interactions/${activeAgentId}`, `interaction/${activeAgentId}/${activeVoiceId}`])
 			}).catch(() => {})
 		}
 		if (this.timerInterval) {
@@ -367,7 +421,6 @@ class AgentTest extends HTMLElement {
 			try { this.webSocket.close() } catch (e) {}
 			this.webSocket = null
 		}
-		const statusBadge = this.querySelector('#call-status-badge')
 		const callBtn = this.querySelector('#call-btn')
 		const muteBtn = this.querySelector('#mute-btn')
 		const timer = this.querySelector('#call-timer')
@@ -382,18 +435,9 @@ class AgentTest extends HTMLElement {
 				errorEl.classList.add('hidden')
 			}
 		}
-		if (statusBadge) {
-			statusBadge.classList.remove('active', 'warning', 'danger')
-			if (opts?.error) {
-				statusBadge.textContent = 'Failed'
-				statusBadge.classList.add('danger')
-			} else {
-				statusBadge.textContent = 'Ended'
-			}
-		}
 		if (callBtn) {
 			callBtn.disabled = false
-			callBtn.textContent = 'Start Voice Test'
+			callBtn.textContent = 'Call'
 			callBtn.classList.remove('negative')
 			callBtn.classList.add('positive')
 		}
@@ -402,7 +446,7 @@ class AgentTest extends HTMLElement {
 			muteBtn.textContent = 'Mute'
 		}
 		if (timer) timer.textContent = '00:00'
-		this.clearWaveform()
+		this.setMeterLevel(0)
 	}
 
 	toggleMute () {
@@ -419,6 +463,7 @@ class AgentTest extends HTMLElement {
 		}
 		const muteBtn = this.querySelector('#mute-btn')
 		muteBtn.textContent = this.isMuted ? 'Unmute' : 'Mute'
+		if (this.isMuted) this.setMeterLevel(0)
 	}
 
 	startTimer () {
@@ -433,134 +478,97 @@ class AgentTest extends HTMLElement {
 		}, 1000)
 	}
 
-	getWaveformColors () {
-		const cs = getComputedStyle(document.documentElement)
-		const stroke = cs.getPropertyValue('--signal-active').trim() || '#27ae60'
-		const isDark = document.documentElement.dataset.theme === 'dark' || (!document.documentElement.dataset.theme && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
-		const bg = isDark ? 'rgba(20, 21, 24, 0.25)' : 'rgba(251, 250, 248, 0.25)'
-		return { stroke, bg }
+	setMeterLevel (ratio) {
+		const fill = this.querySelector('#level-meter-fill')
+		if (!fill) return
+		const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)))
+		fill.style.width = `${pct}%`
 	}
 
-	drawSamples (float32Array) {
-		const canvas = this.querySelector('#waveform')
-		if (!canvas || !float32Array || !float32Array.length) return
-		const ctx = canvas.getContext('2d')
-		const { stroke, bg } = this.getWaveformColors()
-		ctx.fillStyle = bg
-		ctx.fillRect(0, 0, canvas.width, canvas.height)
-		ctx.lineWidth = 2
-		ctx.strokeStyle = stroke
-		ctx.beginPath()
-		const sliceWidth = canvas.width * 1.0 / float32Array.length
-		let x = 0
-		for (let i = 0; i < float32Array.length; i++) {
-			const v = float32Array[i] + 1.0
-			const y = v * canvas.height / 2
-			if (i === 0) ctx.moveTo(x, y)
-			else ctx.lineTo(x, y)
-			x += sliceWidth
+	updateSampleMeter (float32Array) {
+		if (!float32Array || !float32Array.length || this.isMuted) {
+			this.setMeterLevel(0)
+			return
 		}
-		ctx.lineTo(canvas.width, canvas.height / 2)
-		ctx.stroke()
+		let sumSq = 0
+		for (let i = 0; i < float32Array.length; i++) {
+			sumSq += float32Array[i] * float32Array[i]
+		}
+		const rms = Math.sqrt(sumSq / float32Array.length)
+		const level = Math.min(1, rms * 4.5)
+		this.setMeterLevel(level)
 	}
 
-	drawWaveform () {
-		const canvas = this.querySelector('#waveform')
-		if (!canvas || !this.analyser) return
-		const ctx = canvas.getContext('2d')
+	updateAnalyserMeter () {
+		if (!this.analyser) return
 		const bufferLength = this.analyser.frequencyBinCount
 		const dataArray = new Uint8Array(bufferLength)
-		const draw = () => {
-			this.animFrameId = requestAnimationFrame(draw)
-			this.analyser.getByteTimeDomainData(dataArray)
-			const { stroke, bg } = this.getWaveformColors()
-			ctx.fillStyle = bg
-			ctx.fillRect(0, 0, canvas.width, canvas.height)
-			ctx.lineWidth = 2
-			ctx.strokeStyle = stroke
-			ctx.beginPath()
-			const sliceWidth = canvas.width * 1.0 / bufferLength
-			let x = 0
-			for (let i = 0; i < bufferLength; i++) {
-				const v = dataArray[i] / 128.0
-				const y = v * canvas.height / 2
-				if (i === 0) ctx.moveTo(x, y)
-				else ctx.lineTo(x, y)
-				x += sliceWidth
+		const tick = () => {
+			this.animFrameId = requestAnimationFrame(tick)
+			if (this.isMuted) {
+				this.setMeterLevel(0)
+				return
 			}
-			ctx.lineTo(canvas.width, canvas.height / 2)
-			ctx.stroke()
+			this.analyser.getByteTimeDomainData(dataArray)
+			let sumSq = 0
+			for (let i = 0; i < bufferLength; i++) {
+				const norm = (dataArray[i] - 128) / 128
+				sumSq += norm * norm
+			}
+			const rms = Math.sqrt(sumSq / bufferLength)
+			this.setMeterLevel(Math.min(1, rms * 4.5))
 		}
-		draw()
-	}
-
-	clearWaveform () {
-		const canvas = this.querySelector('#waveform')
-		if (!canvas) return
-		const ctx = canvas.getContext('2d')
-		ctx.clearRect(0, 0, canvas.width, canvas.height)
+		tick()
 	}
 
 	async handleChatSubmit (e) {
 		e.preventDefault()
 		const input = this.querySelector('#chat-input')
 		const text = input.value.trim()
-		if (!text) return
-		input.value = ''
+		const file = this.pendingFile
+		if (!text && !file) return
 		const agentId = this.currentAgentId
 		if (!agentId) return
-		this.chatMessages.push({ role: 'user', content: text })
-		this.renderChatMessages()
 		const sendBtn = this.querySelector('#send-chat-btn')
+		const statusEl = this.querySelector('#chat-status')
 		sendBtn.disabled = true
+		if (statusEl) statusEl.textContent = 'Sending...'
 		try {
+			let media = undefined
+			if (file) {
+				const b64 = await readFileAsBase64(file)
+				media = [{
+					filename: file.name,
+					content_type: file.type,
+					data: b64
+				}]
+			}
+			input.value = ''
+			this.clearAttachment()
 			const res = await request(`/api/agents/${agentId}/interactions`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					channel: 'sms',
 					message: text,
+					media,
 					caller_phone: this.testCallerPhone
 				})
 			})
 			const data = await res.json()
-			if (data.interaction_id) this.testInteractionId = data.interaction_id
 			if (data.caller_phone) this.testCallerPhone = data.caller_phone
-			if (data.in_call) {
-				this.chatMessages.push({ role: 'system', content: 'Message delivered to active voice call.' })
-			} else if (data.reply) {
-				this.chatMessages.push({ role: 'agent', content: data.reply })
-			}
-			this.renderChatMessages()
+			const keysToInvalidate = [`interactions/${agentId}`]
+			if (data.interaction_id) keysToInvalidate.push(`interaction/${agentId}/${data.interaction_id}`)
+			state.data.invalidate(keysToInvalidate)
+			if (statusEl) statusEl.textContent = data.in_call ? 'Delivered to active call' : 'Sent'
 			this.render()
 		} catch (err) {
 			console.error('Chat error:', err)
-			state.log.error(`Chat error: ${err.message}`)
-			this.chatMessages.push({ role: 'system', content: `Error: ${err.message}` })
-			this.renderChatMessages()
+			state.log.error(`Message error: ${err.message}`)
+			if (statusEl) statusEl.textContent = 'Failed to send'
 		} finally {
 			sendBtn.disabled = false
 		}
-	}
-
-	renderChatMessages () {
-		const container = this.querySelector('#chat-history')
-		if (!container) return
-		container.innerHTML = ''
-		if (this.chatMessages.length === 0) {
-			const placeholder = document.createElement('div')
-			placeholder.className = 'small muted test-chat-empty'
-			placeholder.textContent = 'No messages yet. Say hello to start the test.'
-			container.appendChild(placeholder)
-			return
-		}
-		for (const msg of this.chatMessages) {
-			const el = document.createElement('div')
-			el.className = `test-chat-msg ${msg.role}`
-			el.textContent = msg.content
-			container.appendChild(el)
-		}
-		container.scrollTop = container.scrollHeight
 	}
 
 	render () {
@@ -569,60 +577,23 @@ class AgentTest extends HTMLElement {
 		if (this.agentId !== agentId) {
 			if (this.isCalling) this.stopVoiceCall()
 			this.agentId = agentId
+			this.callerSeedOffset = 0
 			this.testCallerPhone = null
-			this.testInteractionId = null
-			this.chatMessages = []
-			this.renderChatMessages()
+			this.clearAttachment()
 		}
 		const agentKey = `agent/${agentId}`
 		const accountKey = 'account'
-		const keys = [agentKey, accountKey]
-		if (this.testInteractionId) {
-			keys.push(`interaction/${agentId}/${this.testInteractionId}`)
-		}
-		const data = state.data.load(keys, this)
+		const data = state.data.load([agentKey, accountKey], this)
 		const agent = data[agentKey]?.value
 		const account = data[accountKey]?.value
 		const userId = account?.user?.id
 		if (!this.testCallerPhone && agentId && userId) {
-			let hash = 0
-			const seed = `${userId}:${agentId}`
-			for (let i = 0; i < seed.length; i++) {
-				hash = ((hash << 5) - hash) + seed.charCodeAt(i)
-				hash |= 0
-			}
-			const suffix = 1000000 + (Math.abs(hash) % 9000000)
-			this.testCallerPhone = `+1555${suffix}`
+			this.testCallerPhone = computeTestCallerPhone(userId, agentId, this.callerSeedOffset)
 		}
-		let extractedHtml = '<div class="small muted">No structured data extracted yet.</div>'
-		let summaryText = 'Waiting for call/chat interaction...'
-		if (this.testInteractionId) {
-			const interaction = data[`interaction/${agentId}/${this.testInteractionId}`]?.value
-			if (interaction && Array.isArray(interaction.messages)) {
-				const smsMessages = interaction.messages.filter(m => m.channel === 'sms' && m.type === 'text' && m.content)
-				if (smsMessages.length > 0 && smsMessages.length >= this.chatMessages.filter(m => m.role !== 'system').length) {
-					this.chatMessages = smsMessages.map(m => ({
-						role: m.role === 'user' ? 'user' : 'agent',
-						content: m.content
-					}))
-					this.renderChatMessages()
-				}
-			}
-			if (interaction?.extracted_data && Object.keys(interaction.extracted_data).length > 0) {
-				const entries = Object.entries(interaction.extracted_data)
-				extractedHtml = entries.map(([k, v]) => {
-					const label = escapeHtml(k.replace(/_/g, ' '))
-					const valStr = escapeHtml(typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v ?? '—'))
-					return `<div class="extracted-row row centerY spread tight"><span class="bold small caps">${label}:</span> <span class="small">${valStr}</span></div>`
-				}).join('')
-				summaryText = interaction.summarized_at ? `Summarized at ${new Date(interaction.summarized_at).toLocaleTimeString()}` : 'Extraction in progress...'
-			}
-		}
-		const extractedContainer = this.querySelector('#extracted-fields')
-		if (extractedContainer) extractedContainer.innerHTML = extractedHtml
 		const isSandbox = !agent?.phone || agent?.status === 'sandbox'
 		const canActivate = isSandbox || agent?.status === 'canceled'
 		const formattedAgentPhone = agent?.phone ? fmtPhone(agent.phone) : ''
+		const seedLabel = this.callerSeedOffset > 0 ? `+${this.callerSeedOffset}` : String(this.callerSeedOffset)
 		hb(this, {
 			'#live-phone-link': {
 				$class: { hidden: !formattedAgentPhone },
@@ -630,7 +601,7 @@ class AgentTest extends HTMLElement {
 				$text: formattedAgentPhone
 			},
 			'#caller-display': this.testCallerPhone ? fmtPhone(this.testCallerPhone) : 'Default',
-			'#summary-status': summaryText,
+			'#caller-seed-badge': seedLabel,
 			'#activation-banner': {
 				$class: { hidden: !canActivate }
 			}
