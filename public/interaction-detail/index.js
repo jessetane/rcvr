@@ -179,7 +179,7 @@ class InteractionDetail extends HTMLElement {
 				const isParallel = tools.length > 1
 				for (const t of tools) {
 					t.isParallel = isParallel
-					t.batchLabel = isParallel ? 'Parallel' : ''
+					t.batchLabel = isParallel ? '∥' : ''
 				}
 			}
 			transcriptItems.push({
@@ -352,7 +352,7 @@ class InteractionDetail extends HTMLElement {
 											<div class="pill-header row centerY tight">
 												<span class="tool-label">Tool</span>
 												<span class=content></span>
-												<span class="tool-batch-badge small muted hidden"></span>
+												<span class="tool-batch-badge small muted hidden" title="Parallel"></span>
 											</div>
 											<pre class="tool-result hidden"></pre>
 										</div>

@@ -188,10 +188,10 @@ x-interaction-detail .tool.pill.has-result .content::after {
 }
 
 x-interaction-detail .tool.pill .tool-batch-badge {
-	font-size: 0.65rem;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-	padding: 0.05rem 0.35rem;
+	font-family: var(--font-mono);
+	font-size: 0.7rem;
+	line-height: 1;
+	padding: 0.1rem 0.3rem;
 	border-radius: var(--radius);
 	background: var(--bg-3);
 	color: var(--text-2);
