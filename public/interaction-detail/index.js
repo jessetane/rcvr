@@ -179,7 +179,7 @@ class InteractionDetail extends HTMLElement {
 				const isParallel = tools.length > 1
 				for (const t of tools) {
 					t.isParallel = isParallel
-					t.batchLabel = isParallel ? '∥' : ''
+					t.batchLabel = isParallel ? '||' : ''
 				}
 			}
 			transcriptItems.push({
