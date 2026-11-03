@@ -22,8 +22,7 @@ export {
 	refreshOAuthToken,
 	getToken,
 	touchToken,
-	revokeToken,
-	listTokensByUser
+	revokeToken
 }
 
 function parseMeta (json) {
@@ -49,6 +48,7 @@ function parseVerifiedIdentities (json) {
 function cleanExpiredSessions () {
 	try {
 		db.prepare(`DELETE FROM sessions WHERE expires_at IS NOT NULL AND datetime(expires_at) < datetime('now') AND NOT (type = 'bearer' AND json_extract(meta, '$.refresh_token') IS NOT NULL)`).run()
+		db.prepare(`DELETE FROM sessions WHERE type = 'bearer' AND datetime(COALESCE(last_active_at, created_at)) < datetime('now', '-30 days')`).run()
 	} catch (e) {}
 }
 
@@ -58,8 +58,11 @@ function getSession (sessionId, { ip = null, userAgent = null, isBearer = false 
 		SELECT s.*, u.display_name, u.required_factors
 		FROM sessions s
 		JOIN users u ON s.user_id = u.id
-		WHERE s.id = ? AND s.type IN ('cookie', 'bearer') AND (s.expires_at IS NULL OR datetime(s.expires_at) > datetime('now')) AND s.user_id IS NOT NULL
-	`).get(sessionId)
+		WHERE (s.id = ? OR (s.type = 'bearer' AND json_extract(s.meta, '$.access_token') = ?))
+			AND s.type IN ('cookie', 'bearer')
+			AND (s.expires_at IS NULL OR datetime(s.expires_at) > datetime('now'))
+			AND s.user_id IS NOT NULL
+	`).get(sessionId, sessionId)
 	if (!session) return null
 	if (ip !== null || userAgent !== null || isBearer) {
 		const lastActiveMs = session.last_active_at ? new Date(session.last_active_at + 'Z').getTime() : 0
@@ -101,25 +104,34 @@ function listSessions (userId, currentSessionId) {
 		err.status = 401
 		throw err
 	}
+	cleanExpiredSessions()
 	const sessions = db.prepare(`
-		SELECT id, type, name, client_id, created_at, expires_at, last_active_at, user_agent, ip, verified_identities
+		SELECT id, type, name, client_id, created_at, expires_at, last_active_at, user_agent, ip, verified_identities,
+			json_extract(meta, '$.refresh_token') IS NOT NULL AS has_refresh_token
 		FROM sessions
-		WHERE user_id = ? AND type IN ('cookie', 'bearer') AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))
+		WHERE user_id = ? AND type IN ('cookie', 'bearer')
+			AND (expires_at IS NULL OR datetime(expires_at) > datetime('now') OR (type = 'bearer' AND json_extract(meta, '$.refresh_token') IS NOT NULL))
 		ORDER BY COALESCE(last_active_at, created_at) DESC
 	`).all(userId)
-	return sessions.map(s => ({
-		id: s.id,
-		type: s.type || 'cookie',
-		name: s.name || '',
-		client_id: s.client_id || null,
-		created_at: s.created_at,
-		expires_at: s.expires_at,
-		last_active_at: s.last_active_at || s.created_at,
-		ip: s.ip,
-		device_info: s.type === 'bearer' ? (s.name || `${s.client_id || 'API'} Client`) : parseUA(s.user_agent),
-		verified_identities: parseVerifiedIdentities(s.verified_identities),
-		is_current: s.id === currentSessionId
-	}))
+	return sessions.map(s => {
+		const lastActive = s.last_active_at || s.created_at
+		const expiresAt = s.has_refresh_token && lastActive
+			? new Date(new Date(String(lastActive).replace(' ', 'T').replace(/Z?$/, 'Z')).getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()
+			: s.expires_at
+		return {
+			id: s.id,
+			type: s.type || 'cookie',
+			name: s.name || '',
+			client_id: s.client_id || null,
+			created_at: s.created_at,
+			expires_at: expiresAt,
+			last_active_at: lastActive,
+			ip: s.ip,
+			device_info: s.type === 'bearer' ? (s.name || `${s.client_id || 'API'} Client`) : parseUA(s.user_agent),
+			verified_identities: parseVerifiedIdentities(s.verified_identities),
+			is_current: s.id === currentSessionId
+		}
+	})
 }
 
 function deleteSession (targetSessionId, userId, currentSessionId = null) {
@@ -280,28 +292,37 @@ function consumeAuthCode (code) {
 }
 
 function createToken ({ userId, name = 'MCP Client', clientId = 'mcp_client', expiresInSeconds = null, expiresInDays = 365, withRefreshToken = false }) {
+	const id = crypto.randomBytes(16).toString('hex')
 	const token = crypto.randomBytes(32).toString('base64url')
 	const ttlSeconds = expiresInSeconds || (withRefreshToken ? 3600 : (expiresInDays ? expiresInDays * 24 * 60 * 60 : 100 * 365 * 24 * 60 * 60))
 	const expiresAt = new Date(Date.now() + (ttlSeconds * 1000)).toISOString()
 	const refreshToken = withRefreshToken ? crypto.randomBytes(32).toString('base64url') : null
-	const meta = refreshToken ? JSON.stringify({ refresh_token: refreshToken }) : '{}'
+	const meta = JSON.stringify({
+		access_token: token,
+		...(refreshToken ? { refresh_token: refreshToken } : {})
+	})
 	db.prepare(`
 		INSERT INTO sessions (id, user_id, type, name, client_id, meta, expires_at)
 		VALUES (?, ?, 'bearer', ?, ?, ?, ?)
-	`).run(token, userId, name, clientId, meta, expiresAt)
+	`).run(id, userId, name, clientId, meta, expiresAt)
 	if (withRefreshToken) {
-		return { id: token, token, refresh_token: refreshToken, expires_in: ttlSeconds, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
+		return { id, token, refresh_token: refreshToken, expires_in: ttlSeconds, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
 	}
-	return { id: token, token, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
+	return { id, token, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
 }
 
 function refreshOAuthToken (refreshToken) {
 	if (!refreshToken || typeof refreshToken !== 'string') return null
+	cleanExpiredSessions()
 	const row = db.prepare(`
-		SELECT * FROM sessions
-		WHERE type = 'bearer' AND json_extract(meta, '$.refresh_token') = ?
+		SELECT s.*, u.display_name
+		FROM sessions s
+		JOIN users u ON s.user_id = u.id
+		WHERE s.type = 'bearer' AND json_extract(s.meta, '$.refresh_token') = ?
 	`).get(refreshToken)
 	if (!row) return null
+	const meta = parseMeta(row.meta)
+	const currentAccessToken = meta.access_token || row.id
 	const now = Date.now()
 	const expiresAtMs = row.expires_at ? new Date(row.expires_at).getTime() : 0
 	const isFresh = Boolean(expiresAtMs && (expiresAtMs - now > (3600 - 60) * 1000))
@@ -312,7 +333,7 @@ function refreshOAuthToken (refreshToken) {
 			WHERE id = ?
 		`).run(row.id)
 		return {
-			access_token: row.id,
+			access_token: currentAccessToken,
 			refresh_token: refreshToken,
 			token_type: 'Bearer',
 			expires_in: Math.max(1, Math.ceil((expiresAtMs - now) / 1000)),
@@ -321,11 +342,16 @@ function refreshOAuthToken (refreshToken) {
 	}
 	const accessToken = crypto.randomBytes(32).toString('base64url')
 	const expiresAt = new Date(now + 3600 * 1000).toISOString()
+	const updatedMeta = JSON.stringify({
+		...meta,
+		access_token: accessToken,
+		refresh_token: refreshToken
+	})
 	db.prepare(`
 		UPDATE sessions
-		SET id = ?, expires_at = ?, last_active_at = datetime('now')
+		SET meta = ?, expires_at = ?, last_active_at = datetime('now')
 		WHERE id = ?
-	`).run(accessToken, expiresAt, row.id)
+	`).run(updatedMeta, expiresAt, row.id)
 	return {
 		access_token: accessToken,
 		refresh_token: refreshToken,
@@ -341,29 +367,27 @@ function getToken (tokenStr) {
 		SELECT s.*, u.display_name
 		FROM sessions s
 		JOIN users u ON s.user_id = u.id
-		WHERE s.id = ? AND s.type = 'bearer' AND (s.expires_at IS NULL OR datetime(s.expires_at) > datetime('now'))
-	`).get(tokenStr) || null
+		WHERE (s.id = ? OR json_extract(s.meta, '$.access_token') = ?)
+			AND s.type = 'bearer'
+			AND (s.expires_at IS NULL OR datetime(s.expires_at) > datetime('now'))
+	`).get(tokenStr, tokenStr) || null
 }
 
 function touchToken (tokenStr) {
 	if (!tokenStr) return
-	db.prepare(`UPDATE sessions SET last_active_at = datetime('now') WHERE id = ?`).run(tokenStr)
+	db.prepare(`
+		UPDATE sessions
+		SET last_active_at = datetime('now')
+		WHERE type = 'bearer' AND (id = ? OR json_extract(meta, '$.access_token') = ?)
+	`).run(tokenStr, tokenStr)
 }
 
 function revokeToken (tokenStr) {
 	if (!tokenStr || typeof tokenStr !== 'string') return false
 	const res = db.prepare(`
 		DELETE FROM sessions
-		WHERE type = 'bearer' AND (id = ? OR json_extract(meta, '$.refresh_token') = ?)
-	`).run(tokenStr, tokenStr)
+		WHERE type = 'bearer'
+			AND (id = ? OR json_extract(meta, '$.access_token') = ? OR json_extract(meta, '$.refresh_token') = ?)
+	`).run(tokenStr, tokenStr, tokenStr)
 	return res.changes > 0
-}
-
-function listTokensByUser (userId) {
-	return db.prepare(`
-		SELECT id, name, client_id, created_at, last_active_at as last_used_at, expires_at
-		FROM sessions
-		WHERE user_id = ? AND type = 'bearer'
-		ORDER BY created_at DESC
-	`).all(userId)
 }

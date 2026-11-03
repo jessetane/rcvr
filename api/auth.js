@@ -905,7 +905,7 @@ function exchangeOAuthToken ({ grant_type: grantType, code, redirect_uri: redire
 	if (effectiveGrantType === 'refresh_token') {
 		if (!refreshToken) {
 			const err = new Error('Missing refresh_token')
-			err.code = 'invalid_grant'
+			err.code = 'invalid_request'
 			err.status = 400
 			throw err
 		}

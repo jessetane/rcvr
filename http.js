@@ -186,7 +186,7 @@ async function handleMcp (req, res, agentId = null) {
 			return res.end(JSON.stringify({ error: 'Method Not Allowed' }))
 		}
 		sessions.touchToken(token)
-		context = { token, userId: sessionToken.user_id }
+		context = { token, userId: sessionToken.user_id, session: sessionToken }
 	}
 	let body = ''
 	if (req.rawBody !== undefined) {

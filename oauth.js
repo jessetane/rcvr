@@ -370,8 +370,12 @@ function registerOAuthClientMetadata (body = {}) {
 		throw err
 	}
 	const rawRedirects = body.redirect_uris
-	const redirectUris = Array.isArray(rawRedirects) ? rawRedirects : (rawRedirects ? [rawRedirects] : [])
-	if (redirectUris.length === 0) {
+	let redirectUris = []
+	if (typeof rawRedirects === 'string' && rawRedirects.trim()) {
+		redirectUris = [rawRedirects.trim()]
+	} else if (Array.isArray(rawRedirects) && rawRedirects.length > 0 && rawRedirects.every(u => typeof u === 'string' && u.trim())) {
+		redirectUris = rawRedirects.map(u => u.trim())
+	} else {
 		const err = new Error('redirect_uris is required')
 		err.code = 'invalid_client_metadata'
 		err.status = 400
@@ -385,24 +389,35 @@ function registerOAuthClientMetadata (body = {}) {
 			throw err
 		}
 	}
-	const authMethod = body.token_endpoint_auth_method || 'none'
+	const authMethod = (typeof body.token_endpoint_auth_method === 'string' && body.token_endpoint_auth_method.trim())
+		? body.token_endpoint_auth_method.trim()
+		: 'none'
 	if (!['none', 'client_secret_post', 'client_secret_basic'].includes(authMethod)) {
 		const err = new Error(`Unsupported token_endpoint_auth_method: ${authMethod}`)
 		err.code = 'invalid_client_metadata'
 		err.status = 400
 		throw err
 	}
-	const clientId = body.client_id || `client_${crypto.randomUUID()}`
+	const rawClientId = (typeof body.client_id === 'string' && body.client_id.trim()) ? body.client_id.trim() : null
+	const clientId = rawClientId || `client_${crypto.randomUUID()}`
 	const needsSecret = authMethod === 'client_secret_basic' || authMethod === 'client_secret_post'
-	const clientSecret = body.client_secret || (needsSecret ? `cs_${crypto.randomBytes(24).toString('hex')}` : null)
-	const clientName = deriveClientName(clientId, body.client_name) || 'MCP Client'
+	const rawClientSecret = (typeof body.client_secret === 'string' && body.client_secret.trim()) ? body.client_secret.trim() : null
+	const clientSecret = rawClientSecret || (needsSecret ? `cs_${crypto.randomBytes(24).toString('hex')}` : null)
+	const rawClientName = (typeof body.client_name === 'string' && body.client_name.trim()) ? body.client_name.trim() : null
+	const clientName = deriveClientName(clientId, rawClientName) || 'MCP Client'
+	const grantTypes = (Array.isArray(body.grant_types) && body.grant_types.length > 0 && body.grant_types.every(x => typeof x === 'string'))
+		? body.grant_types
+		: ['authorization_code', 'refresh_token']
+	const responseTypes = (Array.isArray(body.response_types) && body.response_types.length > 0 && body.response_types.every(x => typeof x === 'string'))
+		? body.response_types
+		: ['code']
 	return {
 		client_id: clientId,
 		client_id_issued_at: Math.floor(Date.now() / 1000),
 		client_name: clientName,
 		redirect_uris: redirectUris,
-		grant_types: body.grant_types || ['authorization_code', 'refresh_token'],
-		response_types: body.response_types || ['code'],
+		grant_types: grantTypes,
+		response_types: responseTypes,
 		token_endpoint_auth_method: authMethod,
 		...(clientSecret ? { client_secret: clientSecret, client_secret_expires_at: 0 } : {})
 	}

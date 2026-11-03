@@ -163,6 +163,14 @@ test('MCP server and OAuth discovery suite', async (t) => {
 			() => rest.dispatchApiRequest({
 				method: 'POST',
 				url: '/oauth/register',
+				body: { redirect_uris: [123] }
+			}),
+			err => err.status === 400 && err.code === 'invalid_client_metadata'
+		)
+		await assert.rejects(
+			() => rest.dispatchApiRequest({
+				method: 'POST',
+				url: '/oauth/register',
 				body: { redirect_uris: ['https://evil.example.com/callback'] }
 			}),
 			err => err.status === 400 && err.code === 'invalid_redirect_uri'
@@ -375,6 +383,10 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.ok(initialTokens.access_token)
 		assert.ok(initialTokens.refresh_token)
 		assert.equal(initialTokens.expires_in, 3600)
+		const initialRow = sessions.getToken(initialTokens.access_token)
+		assert.ok(initialRow)
+		const stableSessionId = initialRow.id
+		assert.notEqual(stableSessionId, initialTokens.access_token)
 		// 1. Refreshing immediately within 60s stability window returns the same access_token
 		const freshRefresh = await rest.dispatchApiRequest({
 			method: 'POST',
@@ -388,11 +400,16 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.equal(freshRefresh.refresh_token, initialTokens.refresh_token)
 		// 2. Simulate expired access_token (expired 10 minutes ago)
 		const pastIso = new Date(Date.now() - 10 * 60 * 1000).toISOString()
-		db.prepare(`UPDATE sessions SET expires_at = ? WHERE id = ?`).run(pastIso, initialTokens.access_token)
+		db.prepare(`UPDATE sessions SET expires_at = ? WHERE id = ?`).run(pastIso, stableSessionId)
 		assert.equal(sessions.getToken(initialTokens.access_token), null)
 		// Ensure cleanExpiredSessions does not wipe bearer sessions that have a refresh_token
 		sessions.cleanExpiredSessions()
-		// Refreshing an expired access_token rotates the session primary key (access_token) while keeping refresh_token
+		// Even while 1-hour access_token is expired, listSessions still shows the refreshable bearer session with a 30-day rolling expiration
+		const activeSessionsWhileExpired = sessions.listSessions(user.id, null)
+		const listedSession = activeSessionsWhileExpired.find(s => s.id === stableSessionId)
+		assert.ok(listedSession)
+		assert.ok(new Date(listedSession.expires_at).getTime() > Date.now() + 29 * 24 * 60 * 60 * 1000)
+		// Refreshing an expired access_token rotates meta.access_token while preserving both refresh_token and stable sessions.id
 		const rotatedRefresh = await rest.dispatchApiRequest({
 			method: 'POST',
 			url: '/oauth/token',
@@ -405,7 +422,9 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.equal(rotatedRefresh.refresh_token, initialTokens.refresh_token)
 		assert.equal(rotatedRefresh.expires_in, 3600)
 		assert.equal(sessions.getToken(initialTokens.access_token), null)
-		assert.ok(sessions.getToken(rotatedRefresh.access_token))
+		const rotatedRow = sessions.getToken(rotatedRefresh.access_token)
+		assert.ok(rotatedRow)
+		assert.equal(rotatedRow.id, stableSessionId)
 		// 3. Revoking by refresh_token destroys the session
 		await rest.dispatchApiRequest({
 			method: 'POST',
@@ -423,6 +442,14 @@ test('MCP server and OAuth discovery suite', async (t) => {
 				}
 			}),
 			err => err.status === 400 && err.code === 'invalid_grant'
+		)
+		await assert.rejects(
+			() => rest.dispatchApiRequest({
+				method: 'POST',
+				url: '/oauth/token',
+				body: { grant_type: 'refresh_token' }
+			}),
+			err => err.status === 400 && err.code === 'invalid_request'
 		)
 		// 4. Direct browser token copy (no redirect_uri) still issues 365-day long-lived token and revokes by access_token
 		const directConsent = sessions.createConsentSession({
@@ -446,7 +473,17 @@ test('MCP server and OAuth discovery suite', async (t) => {
 			body: { token: directRes.token }
 		})
 		assert.equal(sessions.getToken(directRes.token), null)
-		// 5. Unsupported grant_type throws 400 unsupported_grant_type
+		// 5. Dormant bearer sessions (>30 days inactive) are pruned by cleanExpiredSessions
+		const dormantToken = sessions.createToken({
+			userId: user.id,
+			name: 'Dormant Client',
+			withRefreshToken: true
+		})
+		const fortyDaysAgo = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19)
+		db.prepare(`UPDATE sessions SET created_at = ?, last_active_at = ? WHERE id = ?`).run(fortyDaysAgo, fortyDaysAgo, dormantToken.id)
+		sessions.cleanExpiredSessions()
+		assert.equal(sessions.refreshOAuthToken(dormantToken.refresh_token), null)
+		// 6. Unsupported grant_type throws 400 unsupported_grant_type
 		await assert.rejects(
 			() => rest.dispatchApiRequest({
 				method: 'POST',
