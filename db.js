@@ -144,7 +144,9 @@ db.exec(`
 `)
 
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_created_at ON interactions (created_at DESC)`)
-db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_billing ON interactions (agent_id, billable, created_at)`)
+try {
+	db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_billing ON interactions (agent_id, billable, created_at)`)
+} catch (e) {}
 db.exec(`CREATE INDEX IF NOT EXISTS idx_interactions_agent_caller ON interactions (agent_id, caller_phone, created_at DESC)`)
 
 db.exec(`
