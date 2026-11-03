@@ -1205,7 +1205,7 @@ async function recordBillableUsage (agentId, interactionId) {
 }
 
 const mcpToolsCache = new Map()
-const MCP_TOOLS_TTL_MS = 60 * 1000
+const MCP_TOOLS_TTL_MS = 10 * 60 * 1000
 
 function invalidateMcpToolsCache (agentId) {
 	if (agentId) {

@@ -19,14 +19,15 @@ export {
 	hasSentComplianceDisclosure,
 	sendCourteousUnavailableSms,
 	cancelInteractionTimers,
-	nudge
+	nudge,
+	messagesToGeminiContents
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const MEDIA_DIR = path.join(__dirname, 'data', 'media')
 
 const SMS_SESSION_TTL_SECONDS = Number(process.env.SMS_SESSION_TTL_SECONDS) || (60 * 15)
-const SMS_DEBOUNCE_MS = Number(process.env.SMS_DEBOUNCE_MS) || 2000
+const SMS_DEBOUNCE_MS = Number(process.env.SMS_DEBOUNCE_MS) || 1000
 const SMS_SUMMARY_DEBOUNCE_MS = Number(process.env.SMS_SUMMARY_DEBOUNCE_MS) || 5000
 const SMS_MAX_ITERATIONS = Number(process.env.SMS_MAX_ITERATIONS) || 15
 const MAX_MEDIA_ATTACHMENTS = 5
@@ -596,37 +597,72 @@ function formatSmsMessageContent (m) {
 }
 
 function messagesToGeminiContents (messages = []) {
-	const validMessages = messages.filter(m => (m.type === 'text' || m.type === 'image') && m.content)
-	if (validMessages.length === 0) {
-		return [{ role: 'user', parts: [{ text: 'Hello' }] }]
-	}
 	const contents = []
 	let currentRole = null
 	let currentTexts = []
-	for (const m of validMessages) {
-		const role = m.role === 'user' ? 'user' : 'model'
-		const formattedText = formatSmsMessageContent(m)
-		if (role === currentRole) {
-			currentTexts.push(formattedText)
-		} else {
-			if (currentRole && currentTexts.length > 0) {
-				contents.push({
-					role: currentRole,
-					parts: [{ text: currentTexts.join('\n') }]
-				})
+	function flushText () {
+		if (currentRole && currentTexts.length > 0) {
+			if (currentRole === 'user' && contents.length > 0 && contents[contents.length - 1].role === 'user') {
+				contents.push({ role: 'model', parts: [{ text: '[Tool execution completed]' }] })
 			}
-			currentRole = role
-			currentTexts = [formattedText]
+			contents.push({
+				role: currentRole,
+				parts: [{ text: currentTexts.join('\n') }]
+			})
+			currentRole = null
+			currentTexts = []
 		}
 	}
-	if (currentRole && currentTexts.length > 0) {
-		contents.push({
-			role: currentRole,
-			parts: [{ text: currentTexts.join('\n') }]
-		})
+	for (const m of messages) {
+		if ((m.type === 'tool_call' || m.channel === 'tool') && m.tool_name) {
+			flushText()
+			if (contents.length === 0) {
+				contents.push({ role: 'user', parts: [{ text: 'Hello' }] })
+			} else if (contents[contents.length - 1].role === 'model') {
+				contents.push({ role: 'user', parts: [{ text: 'Please continue.' }] })
+			}
+			let parsedArgs = {}
+			if (typeof m.tool_args === 'string') {
+				try {
+					const parsed = JSON.parse(m.tool_args)
+					if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+						parsedArgs = parsed
+					}
+				} catch (e) {}
+			} else if (m.tool_args && typeof m.tool_args === 'object' && !Array.isArray(m.tool_args)) {
+				parsedArgs = m.tool_args
+			}
+			let toolOutput = ''
+			if (typeof m.tool_result === 'string') {
+				toolOutput = m.tool_result
+			} else if (m.tool_result !== null && m.tool_result !== undefined) {
+				toolOutput = typeof m.tool_result === 'object' ? JSON.stringify(m.tool_result) : String(m.tool_result)
+			}
+			contents.push(
+				{ role: 'model', parts: [{ functionCall: { name: m.tool_name, args: parsedArgs } }] },
+				{ role: 'user', parts: [{ functionResponse: { name: m.tool_name, response: { result: toolOutput } } }] }
+			)
+		} else if ((m.type === 'text' || m.type === 'image') && m.content) {
+			const role = m.role === 'user' ? 'user' : 'model'
+			const formattedText = formatSmsMessageContent(m)
+			if (role === currentRole) {
+				currentTexts.push(formattedText)
+			} else {
+				flushText()
+				currentRole = role
+				currentTexts = [formattedText]
+			}
+		}
 	}
-	if (contents.length > 0 && contents[0].role !== 'user') {
+	flushText()
+	if (contents.length === 0) {
+		return [{ role: 'user', parts: [{ text: 'Hello' }] }]
+	}
+	if (contents[0].role !== 'user') {
 		contents.unshift({ role: 'user', parts: [{ text: 'Hello' }] })
+	}
+	if (contents[contents.length - 1].parts?.[0]?.functionResponse) {
+		contents.push({ role: 'model', parts: [{ text: '[Tool execution completed]' }] })
 	}
 	return contents
 }

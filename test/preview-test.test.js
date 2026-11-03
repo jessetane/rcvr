@@ -101,6 +101,140 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		assert.equal(messages[0].content, 'Hello, this is a test message from a simulated caller.')
 	})
 
+	await t.test('messagesToGeminiContents preserves tool_call history across multi-turn SMS conversations with strict role alternation', () => {
+		const agent = db.prepare('SELECT id FROM agents LIMIT 1').get()
+		const inter = db.prepare(`
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
+			VALUES (?, ?, '+15558887777', 'sms', 0, datetime('now'), datetime('now'))
+			RETURNING id
+		`).get(`sms_tool_hist_${Date.now()}`, agent.id)
+		interactions.insertMessage({
+			interaction_id: inter.id,
+			channel: 'sms',
+			role: 'user',
+			type: 'text',
+			content: 'Can you schedule me for tomorrow at 2pm?',
+			time_offset_seconds: 0
+		})
+		interactions.insertMessage({
+			interaction_id: inter.id,
+			channel: 'tool',
+			role: 'agent',
+			type: 'tool_call',
+			tool_name: 'google_api',
+			tool_args: { service: 'calendar', action: 'listEvents', date: '2026-11-04' },
+			tool_result: { events: [], available: true },
+			time_offset_seconds: 1
+		})
+		interactions.insertMessage({
+			interaction_id: inter.id,
+			channel: 'tool',
+			role: 'agent',
+			type: 'tool_call',
+			tool_name: 'google_api',
+			tool_args: { service: 'calendar', action: 'insertEvent', time: '14:00' },
+			tool_result: { status: 'confirmed', eventId: 'evt_123' },
+			time_offset_seconds: 2
+		})
+		interactions.insertMessage({
+			interaction_id: inter.id,
+			channel: 'sms',
+			role: 'agent',
+			type: 'text',
+			content: 'You are booked for tomorrow at 2:00 PM!',
+			time_offset_seconds: 3
+		})
+		interactions.insertMessage({
+			interaction_id: inter.id,
+			channel: 'sms',
+			role: 'user',
+			type: 'text',
+			content: 'Great, what is the confirmation ID?',
+			time_offset_seconds: 10
+		})
+		const storedMessages = interactions.getMessages(inter.id)
+		const contents = sms.messagesToGeminiContents(storedMessages)
+		assert.equal(contents.length, 7)
+		for (let i = 0; i < contents.length; i++) {
+			const expectedRole = i % 2 === 0 ? 'user' : 'model'
+			assert.equal(contents[i].role, expectedRole)
+		}
+		assert.deepEqual(contents[0], {
+			role: 'user',
+			parts: [{ text: 'Can you schedule me for tomorrow at 2pm?' }]
+		})
+		assert.deepEqual(contents[1], {
+			role: 'model',
+			parts: [{ functionCall: { name: 'google_api', args: { service: 'calendar', action: 'listEvents', date: '2026-11-04' } } }]
+		})
+		assert.deepEqual(contents[2], {
+			role: 'user',
+			parts: [{ functionResponse: { name: 'google_api', response: { result: JSON.stringify({ events: [], available: true }) } } }]
+		})
+		assert.deepEqual(contents[3], {
+			role: 'model',
+			parts: [{ functionCall: { name: 'google_api', args: { service: 'calendar', action: 'insertEvent', time: '14:00' } } }]
+		})
+		assert.deepEqual(contents[4], {
+			role: 'user',
+			parts: [{ functionResponse: { name: 'google_api', response: { result: JSON.stringify({ status: 'confirmed', eventId: 'evt_123' }) } } }]
+		})
+		assert.deepEqual(contents[5], {
+			role: 'model',
+			parts: [{ text: 'You are booked for tomorrow at 2:00 PM!' }]
+		})
+		assert.deepEqual(contents[6], {
+			role: 'user',
+			parts: [{ text: 'Great, what is the confirmation ID?' }]
+		})
+		const interruptedContents = sms.messagesToGeminiContents([
+			{ role: 'user', type: 'text', content: 'Check my calendar' },
+			{ channel: 'tool', role: 'agent', type: 'tool_call', tool_name: 'google_api', tool_args: '{"action":"list"}', tool_result: '{"ok":true}' },
+			{ role: 'user', type: 'text', content: 'Are you still there?' }
+		])
+		assert.equal(interruptedContents.length, 5)
+		for (let i = 0; i < interruptedContents.length; i++) {
+			assert.equal(interruptedContents[i].role, i % 2 === 0 ? 'user' : 'model')
+		}
+		assert.deepEqual(interruptedContents[2], {
+			role: 'user',
+			parts: [{ functionResponse: { name: 'google_api', response: { result: '{"ok":true}' } } }]
+		})
+		assert.deepEqual(interruptedContents[3], {
+			role: 'model',
+			parts: [{ text: '[Tool execution completed]' }]
+		})
+		assert.deepEqual(interruptedContents[4], {
+			role: 'user',
+			parts: [{ text: 'Are you still there?' }]
+		})
+		const nudgeToolContents = sms.messagesToGeminiContents([
+			{ role: 'user', type: 'text', content: 'Hi' },
+			{ role: 'agent', type: 'text', content: 'One moment.' },
+			{ channel: 'tool', role: 'agent', type: 'tool_call', tool_name: 'google_api', tool_args: { q: 'test' }, tool_result: 'done' }
+		])
+		assert.equal(nudgeToolContents.length, 6)
+		for (let i = 0; i < nudgeToolContents.length; i++) {
+			assert.equal(nudgeToolContents[i].role, i % 2 === 0 ? 'user' : 'model')
+		}
+		assert.deepEqual(nudgeToolContents[2], {
+			role: 'user',
+			parts: [{ text: 'Please continue.' }]
+		})
+		assert.deepEqual(nudgeToolContents[3], {
+			role: 'model',
+			parts: [{ functionCall: { name: 'google_api', args: { q: 'test' } } }]
+		})
+		assert.deepEqual(nudgeToolContents[4], {
+			role: 'user',
+			parts: [{ functionResponse: { name: 'google_api', response: { result: 'done' } } }]
+		})
+		assert.deepEqual(nudgeToolContents[5], {
+			role: 'model',
+			parts: [{ text: '[Tool execution completed]' }]
+		})
+	})
+
 	await t.test('POST /api/agents/:agentId/interactions (channel="sms") works via router and threads into active voice call when in progress', async () => {
 		const testUserId = 'test_user_' + Math.random().toString(36).slice(2, 8)
 		const testSessionId = 'test_sess_' + Math.random().toString(36).slice(2, 8)

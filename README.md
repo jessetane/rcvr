@@ -134,7 +134,7 @@ Key environment variables configured in `.env`:
 | `GEMINI_MODEL_SMS` | Gemini model for real-time SMS conversation | `gemini-3.8-flash` |
 | `GEMINI_MODEL_SUMMARIZER` | Gemini model for structured interaction summarization | `gemini-3.5-flash-lite` |
 | `SMS_SESSION_TTL_SECONDS` | Inactivity window before an SMS conversation expires | `900` (15 min) |
-| `SMS_DEBOUNCE_MS` | Inbound message debounce buffer before generating replies | `2000` (2 sec) |
+| `SMS_DEBOUNCE_MS` | Inbound message debounce buffer before generating replies | `1000` (1 sec) |
 | `SMS_SUMMARY_DEBOUNCE_MS` | Inactivity debounce window before auto-summarizing SMS | `90000` (90 sec) |
 | `TWILIO_ACCOUNT_SID` | Twilio Account SID | — |
 | `TWILIO_AUTH_TOKEN` | Twilio Auth Token | — |
