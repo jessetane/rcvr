@@ -9,10 +9,10 @@ function pad(str, len) {
 }
 
 const agentId = process.argv[2]
-let query = `SELECT * FROM interactions`
+let query = `SELECT * FROM interactions WHERE deleted_at IS NULL`
 const params = []
 if (agentId) {
-	query += ` WHERE agent_id = ?`
+	query += ` AND agent_id = ?`
 	params.push(agentId)
 }
 query += ` ORDER BY created_at DESC LIMIT 100`

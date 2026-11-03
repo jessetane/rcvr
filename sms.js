@@ -18,6 +18,7 @@ export {
 	formatComplianceMessage,
 	hasSentComplianceDisclosure,
 	sendCourteousUnavailableSms,
+	cancelInteractionTimers,
 	nudge
 }
 
@@ -50,6 +51,7 @@ function hasSentComplianceDisclosure (agentId, callerPhone) {
 		FROM interaction_messages im
 		JOIN interactions i ON im.interaction_id = i.id
 		WHERE i.agent_id = ?
+			AND i.deleted_at IS NULL
 			AND (i.caller_phone = ? OR i.caller_phone = ?)
 			AND im.channel = 'sms'
 			AND im.role = 'agent'
@@ -113,6 +115,7 @@ async function sendCourteousUnavailableSms (agent, callerPhone) {
 		FROM interaction_messages im
 		JOIN interactions i ON im.interaction_id = i.id
 		WHERE i.agent_id = ?
+			AND i.deleted_at IS NULL
 			AND i.caller_phone = ?
 			AND im.role = 'agent'
 			AND im.created_at >= datetime('now', '-24 hours')
@@ -128,7 +131,7 @@ async function sendCourteousUnavailableSms (agent, callerPhone) {
 	const compliant = formatComplianceMessage(agent, callerPhone, message)
 	let interaction = db.prepare(`
 		SELECT * FROM interactions
-		WHERE agent_id = ? AND caller_phone = ? AND channel = 'sms'
+		WHERE agent_id = ? AND caller_phone = ? AND channel = 'sms' AND deleted_at IS NULL
 		ORDER BY created_at DESC LIMIT 1
 	`).get(agent.id, callerPhone)
 	if (!interaction) {
@@ -259,12 +262,14 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 		let interaction = db.prepare(`
 			SELECT * FROM interactions
 			WHERE agent_id = ?
+				AND deleted_at IS NULL
 				AND (caller_phone = ? OR caller_phone = ?)
 				AND channel = 'sms'
 				AND (strftime('%s', 'now') - strftime('%s', COALESCE(updated_at, created_at))) <= ?
 				AND NOT EXISTS (
 					SELECT 1 FROM interactions newer
 					WHERE newer.agent_id = interactions.agent_id
+						AND newer.deleted_at IS NULL
 						AND (newer.caller_phone = interactions.caller_phone OR newer.caller_phone = ?)
 						AND newer.created_at > COALESCE(interactions.updated_at, interactions.created_at)
 				)
@@ -311,7 +316,7 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 					const filePath = path.join(MEDIA_DIR, filename)
 					await fs.promises.writeFile(filePath, buffer)
 					const description = await describeImage(buffer, mediaType)
-					insertMessage({
+					const inserted = insertMessage({
 						interaction_id: targetInteraction.id,
 						channel: 'sms',
 						role: 'user',
@@ -321,6 +326,10 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 						media_type: mediaType,
 						time_offset_seconds: timeOffset
 					})
+					if (!inserted) {
+						try { fs.unlinkSync(filePath) } catch (e) {}
+						return { ok: true, skipped: true }
+					}
 				} catch (err) {
 					console.error(`[SMS] Failed to process media attachment ${mediaUrl}:`, err.message)
 				}
@@ -337,7 +346,7 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 				const filePath = path.join(MEDIA_DIR, filename)
 				await fs.promises.writeFile(filePath, buffer)
 				const description = await describeImage(buffer, mediaType)
-				insertMessage({
+				const inserted = insertMessage({
 					interaction_id: targetInteraction.id,
 					channel: 'sms',
 					role: 'user',
@@ -347,13 +356,17 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 					media_type: mediaType,
 					time_offset_seconds: timeOffset
 				})
+				if (!inserted) {
+					try { fs.unlinkSync(filePath) } catch (e) {}
+					return { ok: true, skipped: true }
+				}
 			} catch (err) {
 				console.error('[SMS] Failed to process inline media attachment:', err.message)
 			}
 		}
 	}
 	if (body) {
-		insertMessage({
+		const inserted = insertMessage({
 			interaction_id: targetInteraction.id,
 			channel: 'sms',
 			role: 'user',
@@ -361,9 +374,16 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 			content: body,
 			time_offset_seconds: timeOffset
 		})
+		if (!inserted) {
+			return { ok: true, skipped: true }
+		}
+	}
+	const stillActive = db.prepare('SELECT id FROM interactions WHERE id = ? AND deleted_at IS NULL').get(targetInteraction.id)
+	if (!stillActive) {
+		return { ok: true, skipped: true }
 	}
 	if (inCall) {
-		db.prepare(`UPDATE interactions SET updated_at = datetime('now') WHERE id = ?`).run(targetInteraction.id)
+		db.prepare(`UPDATE interactions SET updated_at = datetime('now') WHERE id = ? AND deleted_at IS NULL`).run(targetInteraction.id)
 		if (!process.env.NODE_TEST_CONTEXT) {
 			console.log(`[SMS] Inbound SMS/MMS from ${callerPhone} routed to active voice call ${targetInteraction.id}. Auto-reply suppressed.`)
 		}
@@ -385,7 +405,7 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 	db.prepare(`
 		UPDATE interactions
 		SET resolved_at = NULL, updated_at = datetime('now')
-		WHERE id = ?
+		WHERE id = ? AND deleted_at IS NULL
 	`).run(targetInteraction.id)
 	if (!process.env.NODE_TEST_CONTEXT) {
 		console.log(`[SMS] Appended message(s) to interaction ${targetInteraction.id} for caller ${callerPhone}`)
@@ -416,6 +436,27 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 		channel: 'sms',
 		billable: targetInteraction.billable,
 		caller_phone: callerPhone
+	}
+}
+
+function cancelInteractionTimers (interactionId, agentId = null, callerPhone = null) {
+	if (summaryDebounceQueue.has(interactionId)) {
+		clearTimeout(summaryDebounceQueue.get(interactionId))
+		summaryDebounceQueue.delete(interactionId)
+	}
+	if (agentId && callerPhone) {
+		const rawKey = `${agentId}:${callerPhone}`
+		if (debounceQueue.has(rawKey)) {
+			clearTimeout(debounceQueue.get(rawKey))
+			debounceQueue.delete(rawKey)
+		}
+		try {
+			const normKey = `${agentId}:${normalizePhone(callerPhone)}`
+			if (debounceQueue.has(normKey)) {
+				clearTimeout(debounceQueue.get(normKey))
+				debounceQueue.delete(normKey)
+			}
+		} catch (e) {}
 	}
 }
 
@@ -596,7 +637,7 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 	activeTurns.add(queueKey)
 	try {
 		const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
-		const interaction = db.prepare('SELECT * FROM interactions WHERE id = ?').get(interactionId)
+		const interaction = db.prepare('SELECT * FROM interactions WHERE id = ? AND deleted_at IS NULL').get(interactionId)
 		if (!agent || !interaction) return
 		const systemInstruction = buildSmsSystemPrompt(agent, callerPhone, interaction.id)
 		const tools = await buildTools(agent)
@@ -740,7 +781,7 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 			}
 		}
 		if (!finalReplyText) return { ok: false, error: 'no_reply_generated' }
-		const currentInteraction = db.prepare('SELECT id FROM interactions WHERE id = ?').get(interaction.id)
+		const currentInteraction = db.prepare('SELECT id FROM interactions WHERE id = ? AND deleted_at IS NULL').get(interaction.id)
 		if (!currentInteraction) return { ok: false, error: 'interaction_deleted' }
 		const compliantReply = formatComplianceMessage(agent, callerPhone, finalReplyText)
 		if (agent.phone && interaction.billable !== 0 && !isTestPhone(callerPhone)) {
@@ -778,7 +819,7 @@ async function processSmsTurn (agentId, callerPhone, interactionId, { isNudge = 
 }
 
 async function nudge (agentId, interactionId) {
-	const interaction = db.prepare('SELECT * FROM interactions WHERE id = ? AND agent_id = ?').get(interactionId, agentId)
+	const interaction = db.prepare('SELECT * FROM interactions WHERE id = ? AND agent_id = ? AND deleted_at IS NULL').get(interactionId, agentId)
 	if (!interaction) {
 		const err = new Error('Interaction not found')
 		err.status = 404

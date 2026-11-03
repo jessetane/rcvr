@@ -411,7 +411,7 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		)
 	})
 
-	await t.test('interaction ledger is append-only (no DELETE endpoint), monotonic on duration_seconds, and preserves preview usage across canceled sandbox agents and staff isolation', async () => {
+	await t.test('interaction deletion uses quota-preserving tombstones, monotonic duration_seconds, and preserves preview usage across canceled sandbox agents and staff isolation', async () => {
 		const adminId = 'test_user_ledger_' + Math.random().toString(36).slice(2, 8)
 		const adminSess = 'test_sess_ledger_' + Math.random().toString(36).slice(2, 8)
 		const staffId = 'test_staff_ledger_' + Math.random().toString(36).slice(2, 8)
@@ -445,7 +445,45 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		})
 		const afterZeroPatch = db.prepare(`SELECT duration_seconds FROM interactions WHERE id = ?`).get(initRow.id)
 		assert.equal(afterZeroPatch.duration_seconds, 120)
-		assert.equal(typeof interactions.remove, 'undefined')
+		const smsTurn = await dispatchApiRequest({
+			method: 'POST',
+			url: `/api/agents/${sb1.id}/interactions`,
+			session: { id: adminSess, user_id: adminId },
+			userId: adminId,
+			body: { channel: 'sms', message: 'Sensitive patient test message', caller_phone: '+15553334444' }
+		})
+		assert.equal(smsTurn.ok, true)
+		const billableInter = db.prepare(`
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, duration_seconds, extracted_data, internal_notes)
+			VALUES (?, ?, '+16178675309', 'voice', 1, 90, '{"patient_name":"Alice"}', 'Confidential staff note')
+			RETURNING id
+		`).get(`billable_tomb_${Date.now()}`, sb1.id)
+		const usageBeforeDelete = await agents.getUsage(sb1.id, adminId)
+		assert.equal(usageBeforeDelete.billable_interactions, 1)
+		assert.equal(usageBeforeDelete.test_voice_calls, 1)
+		assert.equal(usageBeforeDelete.test_voice_seconds, 120)
+		assert.equal(usageBeforeDelete.test_sms_messages, 1)
+		const delVoiceRes = await dispatchApiRequest({
+			method: 'DELETE',
+			url: `/api/agents/${sb1.id}/interactions/${initRow.id}`,
+			session: { id: adminSess, user_id: adminId },
+			userId: adminId
+		})
+		assert.equal(delVoiceRes.ok, true)
+		const delSmsRes = await dispatchApiRequest({
+			method: 'DELETE',
+			url: `/api/agents/${sb1.id}/interactions/${smsTurn.interaction_id}`,
+			session: { id: adminSess, user_id: adminId },
+			userId: adminId
+		})
+		assert.equal(delSmsRes.ok, true)
+		const delBillableRes = await dispatchApiRequest({
+			method: 'DELETE',
+			url: `/api/agents/${sb1.id}/interactions/${billableInter.id}`,
+			session: { id: adminSess, user_id: adminId },
+			userId: adminId
+		})
+		assert.equal(delBillableRes.ok, true)
 		await assert.rejects(
 			() => dispatchApiRequest({
 				method: 'DELETE',
@@ -455,6 +493,97 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 			}),
 			(err) => err.status === 404
 		)
+		const listedAfterDelete = await dispatchApiRequest({
+			method: 'GET',
+			url: `/api/agents/${sb1.id}/interactions`,
+			session: { id: adminSess, user_id: adminId },
+			userId: adminId
+		})
+		assert.equal(listedAfterDelete.length, 0)
+		await assert.rejects(
+			() => dispatchApiRequest({
+				method: 'GET',
+				url: `/api/agents/${sb1.id}/interactions/${initRow.id}`,
+				session: { id: adminSess, user_id: adminId },
+				userId: adminId
+			}),
+			(err) => err.status === 404
+		)
+		const recentForCaller = interactions.listRecent(sb1.id, '+16178675309')
+		assert.equal(recentForCaller.count, 0)
+		const scrubbedSmsMsgs = db.prepare(`SELECT content, role, channel FROM interaction_messages WHERE interaction_id = ?`).all(smsTurn.interaction_id)
+		assert.equal(scrubbedSmsMsgs.length, 1)
+		assert.equal(scrubbedSmsMsgs[0].role, 'user')
+		assert.equal(scrubbedSmsMsgs[0].channel, 'sms')
+		assert.equal(scrubbedSmsMsgs[0].content, '')
+		const scrubbedBillableRow = db.prepare(`SELECT * FROM interactions WHERE id = ?`).get(billableInter.id)
+		assert.ok(scrubbedBillableRow.deleted_at)
+		assert.equal(scrubbedBillableRow.caller_phone, null)
+		assert.equal(scrubbedBillableRow.extracted_data, '{}')
+		assert.equal(scrubbedBillableRow.internal_notes, null)
+		const usageAfterDelete = await agents.getUsage(sb1.id, adminId)
+		assert.equal(usageAfterDelete.billable_interactions, 1)
+		assert.equal(usageAfterDelete.test_voice_calls, 1)
+		assert.equal(usageAfterDelete.test_voice_seconds, 120)
+		assert.equal(usageAfterDelete.test_sms_messages, 1)
+		const fs = await import('fs')
+		const path = await import('path')
+		const mediaDir = path.join(process.cwd(), 'data', 'media')
+		fs.mkdirSync(mediaDir, { recursive: true })
+		const mediaFile = `test_del_media_${Date.now()}.png`
+		const mediaFilePath = path.join(mediaDir, mediaFile)
+		fs.writeFileSync(mediaFilePath, Buffer.from('89504e470d0a1a0a', 'hex'))
+		try {
+			const mediaInter = db.prepare(`
+				INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable)
+				VALUES (?, ?, '+15553334444', 'sms', 0)
+				RETURNING id
+			`).get(`media_tomb_${Date.now()}`, sb1.id)
+			db.prepare(`
+				INSERT INTO interaction_messages (interaction_id, channel, role, type, content, media_url, media_type)
+				VALUES (?, 'sms', 'user', 'image', 'photo description', ?, 'image/png')
+			`).run(mediaInter.id, `/api/media/${mediaFile}`)
+			assert.equal(fs.existsSync(mediaFilePath), true)
+			interactions.remove(sb1.id, mediaInter.id, adminId)
+			assert.equal(fs.existsSync(mediaFilePath), false)
+			const postDeleteSms = await dispatchApiRequest({
+				method: 'POST',
+				url: `/api/agents/${sb1.id}/interactions`,
+				session: { id: adminSess, user_id: adminId },
+				userId: adminId,
+				body: { channel: 'sms', message: 'Fresh thread after delete', caller_phone: '+15553334444' }
+			})
+			assert.notEqual(postDeleteSms.interaction_id, smsTurn.interaction_id)
+			assert.notEqual(postDeleteSms.interaction_id, mediaInter.id)
+			const inFlightInit = await voice.handleAgentInitiation(sb1.id, {
+				headers: { 'x-retell-signature': 'mock' },
+				payload: { caller_phone: '+15557778888' }
+			})
+			assert.equal(inFlightInit.status, 200)
+			const inFlightVoice = db.prepare(`SELECT * FROM interactions WHERE agent_id = ? AND caller_phone = '+15557778888' ORDER BY created_at DESC LIMIT 1`).get(sb1.id)
+			assert.ok(inFlightVoice.conversation_id.startsWith('voice_'))
+			interactions.remove(sb1.id, inFlightVoice.id, adminId)
+			const assignedCallId = `final_call_id_${Date.now()}`
+			await interactions.handlePostInteraction({
+				provider: 'retell',
+				callId: assignedCallId,
+				agentId: sb1.id,
+				callerPhone: '+15557778888',
+				durationSeconds: 75,
+				turns: [{ role: 'user', content: 'Post-delete turn should not resurrect interaction' }],
+				raw: { call_type: 'web_call' }
+			})
+			const tombVoiceRow = db.prepare(`SELECT * FROM interactions WHERE id = ?`).get(inFlightVoice.id)
+			assert.ok(tombVoiceRow.deleted_at)
+			assert.equal(tombVoiceRow.conversation_id, assignedCallId)
+			assert.equal(tombVoiceRow.duration_seconds, 75)
+			assert.equal(tombVoiceRow.caller_phone, null)
+			assert.equal(interactions.list(sb1.id).length, 1)
+			const allVoiceCount = db.prepare(`SELECT COUNT(*) as c FROM interactions WHERE agent_id = ? AND channel = 'voice'`).get(sb1.id).c
+			assert.equal(allVoiceCount, 3)
+		} finally {
+			try { fs.unlinkSync(mediaFilePath) } catch (e) {}
+		}
 		const sb2 = await agents.create({ name: 'Ledger Sandbox 2' }, adminId)
 		const sb3 = await agents.create({ name: 'Ledger Sandbox 3' }, adminId)
 		db.prepare(`INSERT INTO agent_team (agent_id, user_id, role, display_name) VALUES (?, ?, 'staff', 'Staff Member')`).run(sb2.id, staffId)
@@ -485,8 +614,8 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		const sb4 = await agents.create({ name: 'Ledger Sandbox 4' }, adminId)
 		assert.ok(sb3.id && sb4.id)
 		const usageAfterCancel = await agents.getUsage(sb4.id, adminId)
-		assert.equal(usageAfterCancel.test_voice_calls, 1)
-		assert.equal(usageAfterCancel.test_voice_seconds, 120)
+		assert.equal(usageAfterCancel.test_voice_calls, 2)
+		assert.equal(usageAfterCancel.test_voice_seconds, 195)
 	})
 
 	await t.test('voice webhook signature fails closed outside NODE_TEST_CONTEXT and post-interaction scopes to agent', async () => {

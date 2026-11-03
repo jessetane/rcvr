@@ -37,7 +37,7 @@ export function registerInteractionRoutes () {
 		mcp: {
 			tool: 'interactions',
 			action: 'list',
-			toolDescription: 'List, search, inspect, update, and simulate voice and SMS interactions for an agent'
+			toolDescription: 'List, search, inspect, update, delete, and simulate voice and SMS interactions for an agent'
 		}
 	})
 	addRoute('GET', '/api/agents/:agentId/interactions/search', async ({ params, query }) => {
@@ -84,6 +84,23 @@ export function registerInteractionRoutes () {
 		mcp: {
 			tool: 'interactions',
 			action: 'get'
+		}
+	})
+	addRoute('DELETE', '/api/agents/:agentId/interactions/:interactionId', async ({ params, userId }) => {
+		interactions.remove(params.agentId, params.interactionId, userId)
+		notifyChange({ agentId: params.agentId, interactionId: params.interactionId })
+		return { ok: true }
+	}, {
+		capability: 'interactions:delete',
+		summary: 'Delete an interaction',
+		description: 'Deletes an interaction and permanently scrubs its transcript, media, and sensitive metadata while preserving usage quotas.',
+		params: {
+			agentId: { type: 'string', description: 'Agent ID' },
+			interactionId: { type: 'string', description: 'Interaction ID' }
+		},
+		mcp: {
+			tool: 'interactions',
+			action: 'delete'
 		}
 	})
 	addRoute('PATCH', '/api/agents/:agentId/interactions/:interactionId', async ({ params, body, userId }) => {

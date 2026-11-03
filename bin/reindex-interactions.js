@@ -4,8 +4,8 @@ import { summarizeInteraction } from '../interactions.js'
 async function reindex () {
 	const force = process.argv.includes('--force')
 	const query = force
-		? `SELECT interactions.* FROM interactions WHERE EXISTS (SELECT 1 FROM interaction_messages WHERE interaction_messages.interaction_id = interactions.id)`
-		: `SELECT interactions.* FROM interactions WHERE EXISTS (SELECT 1 FROM interaction_messages WHERE interaction_messages.interaction_id = interactions.id) AND (extracted_data = '{}' OR extracted_data IS NULL)`
+		? `SELECT interactions.* FROM interactions WHERE deleted_at IS NULL AND EXISTS (SELECT 1 FROM interaction_messages WHERE interaction_messages.interaction_id = interactions.id)`
+		: `SELECT interactions.* FROM interactions WHERE deleted_at IS NULL AND EXISTS (SELECT 1 FROM interaction_messages WHERE interaction_messages.interaction_id = interactions.id) AND (extracted_data = '{}' OR extracted_data IS NULL)`
 	const interactions = db.prepare(query).all()
 	console.log(`Reindexing ${interactions.length} interactions${force ? ' (force mode)' : ''}...`)
 	for (const interaction of interactions) {

@@ -129,6 +129,11 @@ class InteractionsIndex extends HTMLElement {
 				detail.interactionId = interactionId
 				this.currentInteractionId = interactionId
 				state.tray.content = detail
+				detail.addEventListener('delete', () => {
+					if (this.searchResults) this.onsearch()
+					state.tray.close()
+					this.render()
+				})
 				detail.addEventListener('change', () => {
 					if (this.searchResults) this.onsearch()
 					this.render()

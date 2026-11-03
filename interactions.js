@@ -1,3 +1,6 @@
+import fs from 'fs'
+import path from 'path'
+import { fileURLToPath } from 'url'
 import db from './db.js'
 import { extract, sanitizeXmlContent } from './ai.js'
 import { parseDate } from './util.js'
@@ -7,11 +10,15 @@ import { notifyChange } from './events.js'
 import { recordBillableUsage, TEST_VOICE_MAX_CALL_SECONDS } from './agents.js'
 import * as sms from './sms.js'
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const MEDIA_DIR = path.join(__dirname, 'data', 'media')
+
 export {
 	list,
 	search,
 	get,
 	update,
+	remove,
 	listRecent,
 	listActiveSms,
 	searchInteractions,
@@ -40,7 +47,7 @@ function list (agentId, { limit = 100, offset = 0 } = {}) {
 			(SELECT content FROM interaction_messages WHERE interaction_id = interactions.id AND (type = 'text' OR type = 'image') AND content IS NOT NULL AND content != '' ORDER BY time_offset_seconds ASC, created_at ASC, rowid ASC LIMIT 1) AS first_message,
 			(SELECT content FROM interaction_messages WHERE interaction_id = interactions.id AND (type = 'text' OR type = 'image') AND content IS NOT NULL AND content != '' ORDER BY time_offset_seconds DESC, created_at DESC, rowid DESC LIMIT 1) AS last_message
 		FROM interactions
-		WHERE agent_id = ? AND (resolved_at IS NULL OR created_at >= datetime('now', '-48 hours'))
+		WHERE agent_id = ? AND deleted_at IS NULL AND (resolved_at IS NULL OR created_at >= datetime('now', '-48 hours'))
 		ORDER BY created_at DESC LIMIT ? OFFSET ?
 	`).all(agentId, limit, offset)
 	return rows.map(r => ({
@@ -58,6 +65,7 @@ function search (agentId, { query = '', limit = 50, offset = 0 } = {}) {
 			(SELECT content FROM interaction_messages WHERE interaction_id = interactions.id AND (type = 'text' OR type = 'image') AND content IS NOT NULL AND content != '' ORDER BY time_offset_seconds DESC, created_at DESC, rowid DESC LIMIT 1) AS last_message
 		FROM interactions
 		WHERE agent_id = ?
+		AND deleted_at IS NULL
 		AND (
 			caller_phone LIKE ? OR
 			internal_notes LIKE ? OR
@@ -87,7 +95,7 @@ function isLatest (agentId, callerPhone, interactionId) {
 	} catch (e) {}
 	const latest = db.prepare(`
 		SELECT id FROM interactions
-		WHERE agent_id = ? AND (caller_phone = ? OR caller_phone = ?)
+		WHERE agent_id = ? AND deleted_at IS NULL AND (caller_phone = ? OR caller_phone = ?)
 		ORDER BY created_at DESC, rowid DESC LIMIT 1
 	`).get(agentId, normPhone, callerPhone)
 	return latest?.id === interactionId
@@ -95,7 +103,7 @@ function isLatest (agentId, callerPhone, interactionId) {
 
 function get (agentId, interactionId) {
 	const row = db.prepare(`
-		SELECT * FROM interactions WHERE id = ? AND agent_id = ?
+		SELECT * FROM interactions WHERE id = ? AND agent_id = ? AND deleted_at IS NULL
 	`).get(interactionId, agentId)
 	if (!row) return null
 	return {
@@ -107,6 +115,16 @@ function get (agentId, interactionId) {
 }
 
 function update (agentId, interactionId, data = {}, userId = null) {
+	const existingRow = db.prepare(`
+		SELECT id, created_at, duration_seconds, billable
+		FROM interactions
+		WHERE id = ? AND agent_id = ? AND deleted_at IS NULL
+	`).get(interactionId, agentId)
+	if (!existingRow) {
+		const err = new Error('Interaction not found')
+		err.status = 404
+		throw err
+	}
 	const updates = []
 	const values = []
 	if (data.claimed_by !== undefined) {
@@ -135,19 +153,14 @@ function update (agentId, interactionId, data = {}, userId = null) {
 		values.push(JSON.stringify(data.extracted_data))
 	}
 	if (data.duration_seconds !== undefined) {
-		const existing = db.prepare(`
-			SELECT created_at, duration_seconds, billable
-			FROM interactions
-			WHERE id = ? AND agent_id = ?
-		`).get(interactionId, agentId)
-		if (existing && existing.billable === 0) {
+		if (existingRow.billable === 0) {
 			const requested = data.duration_seconds === null ? 0 : Math.max(0, Math.round(Number(data.duration_seconds) || 0))
 			const cappedRequested = Math.min(requested, TEST_VOICE_MAX_CALL_SECONDS)
-			const parsedStart = existing.created_at ? parseDate(existing.created_at) : null
+			const parsedStart = existingRow.created_at ? parseDate(existingRow.created_at) : null
 			const elapsed = parsedStart && !isNaN(parsedStart.getTime())
 				? Math.max(1, Math.round((Date.now() - parsedStart.getTime()) / 1000))
 				: 0
-			const effectiveDuration = Math.max(existing.duration_seconds || 0, Math.min(elapsed, TEST_VOICE_MAX_CALL_SECONDS), cappedRequested)
+			const effectiveDuration = Math.max(existingRow.duration_seconds || 0, Math.min(elapsed, TEST_VOICE_MAX_CALL_SECONDS), cappedRequested)
 			updates.push('duration_seconds = ?')
 			values.push(effectiveDuration)
 		}
@@ -160,7 +173,7 @@ function update (agentId, interactionId, data = {}, userId = null) {
 		updates.push("updated_at = datetime('now')")
 		values.push(interactionId, agentId)
 		db.prepare(`
-			UPDATE interactions SET ${updates.join(', ')} WHERE id = ? AND agent_id = ?
+			UPDATE interactions SET ${updates.join(', ')} WHERE id = ? AND agent_id = ? AND deleted_at IS NULL
 		`).run(...values)
 		if (!process.env.NODE_TEST_CONTEXT) {
 			if (data.claimed_by !== undefined) {
@@ -174,6 +187,83 @@ function update (agentId, interactionId, data = {}, userId = null) {
 	return true
 }
 
+function remove (agentId, interactionId, userId = null) {
+	const existing = db.prepare(`
+		SELECT id, caller_phone, channel, created_at, duration_seconds
+		FROM interactions
+		WHERE id = ? AND agent_id = ? AND deleted_at IS NULL
+	`).get(interactionId, agentId)
+	if (!existing) {
+		const err = new Error('Interaction not found')
+		err.status = 404
+		throw err
+	}
+	sms.cancelInteractionTimers(interactionId, agentId, existing.caller_phone)
+	const mediaRows = db.prepare(`
+		SELECT DISTINCT media_url
+		FROM interaction_messages
+		WHERE interaction_id = ? AND media_url LIKE '/api/media/%'
+	`).all(interactionId)
+	const mediaUrls = mediaRows.map(r => r.media_url).filter(Boolean)
+	const parsedStart = existing.created_at ? parseDate(existing.created_at) : null
+	const elapsed = parsedStart && !isNaN(parsedStart.getTime())
+		? Math.max(1, Math.round((Date.now() - parsedStart.getTime()) / 1000))
+		: 0
+	const frozenDuration = (existing.channel || 'voice') === 'voice' && existing.duration_seconds == null
+		? Math.min(elapsed, TEST_VOICE_MAX_CALL_SECONDS)
+		: existing.duration_seconds
+	const removeTx = db.transaction(() => {
+		db.prepare(`
+			DELETE FROM interaction_messages
+			WHERE interaction_id = ? AND NOT (channel = 'sms' AND role = 'user')
+		`).run(interactionId)
+		db.prepare(`
+			UPDATE interaction_messages
+			SET content = '',
+				media_url = NULL,
+				media_type = NULL,
+				tool_name = NULL,
+				tool_args = NULL,
+				tool_result = NULL
+			WHERE interaction_id = ?
+		`).run(interactionId)
+		db.prepare(`
+			UPDATE interactions
+			SET deleted_at = datetime('now'),
+				caller_phone = NULL,
+				duration_seconds = ?,
+				termination_reason = NULL,
+				extracted_data = '{}',
+				claimed_by = NULL,
+				resolved_at = NULL,
+				internal_notes = NULL,
+				updated_at = datetime('now')
+			WHERE id = ? AND agent_id = ? AND deleted_at IS NULL
+		`).run(frozenDuration, interactionId, agentId)
+	})
+	removeTx()
+	for (const mediaUrl of mediaUrls) {
+		const filename = path.basename(mediaUrl)
+		if (!filename) continue
+		const stillReferenced = db.prepare(`
+			SELECT 1 FROM interaction_messages WHERE media_url = ? LIMIT 1
+		`).get(mediaUrl)
+		if (!stillReferenced) {
+			try {
+				fs.unlinkSync(path.join(MEDIA_DIR, filename))
+			} catch (err) {
+				if (err.code !== 'ENOENT') {
+					console.warn(`[Interaction] Failed to delete media file ${filename}:`, err.message)
+				}
+			}
+		}
+	}
+	if (!process.env.NODE_TEST_CONTEXT) {
+		console.log(`[Interaction] Interaction ${interactionId} deleted from agent ${agentId}${userId ? ` by user ${userId}` : ''}`)
+	}
+	return { deleted: true, id: interactionId }
+}
+
 function listRecent (agentId, callerPhone, { limit = 4, query = '', excludeId = null } = {}) {
 	if (!callerPhone) return { count: 0, interactions: [], note: 'No caller phone number available.' }
 	const parsedLimit = Math.min(Math.max(Number(limit) || 4, 1), 10)
@@ -181,7 +271,7 @@ function listRecent (agentId, callerPhone, { limit = 4, query = '', excludeId = 
 	let sql = `
 		SELECT id, created_at, updated_at, channel, caller_phone, duration_seconds, extracted_data, resolved_at, termination_reason
 		FROM interactions
-		WHERE agent_id = ? AND created_at >= datetime('now', '-30 days')
+		WHERE agent_id = ? AND deleted_at IS NULL AND created_at >= datetime('now', '-30 days')
 	`
 	const params = [agentId]
 	if (callerPhone) {
@@ -285,7 +375,7 @@ function getInteractionForCaller (agentId, callerPhone, interactionId) {
 	const row = db.prepare(`
 		SELECT id, created_at, updated_at, channel, duration_seconds, extracted_data
 		FROM interactions
-		WHERE id = ? AND agent_id = ? AND (caller_phone = ? OR caller_phone = ?)
+		WHERE id = ? AND agent_id = ? AND deleted_at IS NULL AND (caller_phone = ? OR caller_phone = ?)
 	`).get(interactionId, agentId, normCaller, callerPhone)
 	if (!row) {
 		return { error: `No interaction ${interactionId} found for this caller.` }
@@ -387,7 +477,7 @@ function searchInteractions (agentId, callerPhone, { query = '', limit = 4, excl
 	let sql = `
 		SELECT id, created_at, updated_at, channel, caller_phone, duration_seconds, extracted_data, resolved_at, termination_reason
 		FROM interactions
-		WHERE agent_id = ?
+		WHERE agent_id = ? AND deleted_at IS NULL
 	`
 	const params = [agentId]
 	if (callerPhone) {
@@ -445,41 +535,46 @@ function searchInteractions (agentId, callerPhone, { query = '', limit = 4, excl
 
 async function summarizeInteraction (interactionId, schemaJson, transcript = null) {
 	if (!interactionId) return null
+	const interactionRow = db.prepare('SELECT * FROM interactions WHERE id = ? AND deleted_at IS NULL').get(interactionId)
+	if (!interactionRow) return null
 	const schema = typeof schemaJson === 'string' ? (schemaJson ? JSON.parse(schemaJson) : {}) : (schemaJson || {})
 	if (Object.keys(schema).length === 0) return null
 	const transcriptText = transcript || compileTranscript(getMessages(interactionId))
 	if (!transcriptText) return null
 	const extractedData = await extract(transcriptText, schema)
-	const interactionRow = db.prepare('SELECT * FROM interactions WHERE id = ?').get(interactionId)
-	if (!interactionRow) return null
+	const freshRow = db.prepare('SELECT * FROM interactions WHERE id = ? AND deleted_at IS NULL').get(interactionId)
+	if (!freshRow) return null
 	for (const [key, schemaVal] of Object.entries(schema)) {
-		if (schemaVal.source && interactionRow[schemaVal.source] !== undefined) {
-			extractedData[key] = interactionRow[schemaVal.source]
+		if (schemaVal.source && freshRow[schemaVal.source] !== undefined) {
+			extractedData[key] = freshRow[schemaVal.source]
 		}
 	}
 	db.prepare(`
 		UPDATE interactions SET
 			extracted_data = ?,
 			summarized_at = datetime('now')
-		WHERE id = ?
+		WHERE id = ? AND deleted_at IS NULL
 	`).run(JSON.stringify(extractedData), interactionId)
 	if (!process.env.NODE_TEST_CONTEXT) {
 		console.log('summarization complete for interaction:', interactionId)
 	}
-	notifyChange({ agentId: interactionRow?.agent_id, interactionId })
+	notifyChange({ agentId: freshRow?.agent_id, interactionId })
 	return extractedData
 }
 
 function getMessages (interactionId) {
 	if (!interactionId) return []
 	return db.prepare(`
-		SELECT * FROM interaction_messages
-		WHERE interaction_id = ?
-		ORDER BY time_offset_seconds ASC, created_at ASC, rowid ASC
+		SELECT im.* FROM interaction_messages im
+		JOIN interactions i ON im.interaction_id = i.id
+		WHERE im.interaction_id = ? AND i.deleted_at IS NULL
+		ORDER BY im.time_offset_seconds ASC, im.created_at ASC, im.rowid ASC
 	`).all(interactionId)
 }
 
 function insertMessage ({ interaction_id, channel = 'voice', role, type = 'text', content = null, media_url = null, media_type = null, tool_name = null, tool_args = null, tool_result = null, time_offset_seconds = 0, created_at = null }) {
+	const parent = db.prepare('SELECT id FROM interactions WHERE id = ? AND deleted_at IS NULL').get(interaction_id)
+	if (!parent) return null
 	const stmt = db.prepare(`
 		INSERT INTO interaction_messages (
 			interaction_id, channel, role, type, content, media_url, media_type, tool_name, tool_args, tool_result, time_offset_seconds, created_at
@@ -576,6 +671,7 @@ async function getActiveVoiceInteraction (agentId, callerPhone) {
 	const candidate = db.prepare(`
 		SELECT * FROM interactions
 		WHERE agent_id = ?
+			AND deleted_at IS NULL
 			AND (caller_phone = ? OR caller_phone = ?)
 			AND channel = 'voice'
 			AND duration_seconds IS NULL
@@ -612,12 +708,25 @@ async function handlePostInteraction (data) {
 		interaction = db.prepare(`
 			SELECT * FROM interactions
 			WHERE agent_id = ?
+				AND deleted_at IS NULL
 				AND (caller_phone = ? OR caller_phone = ?)
 				AND channel = 'voice'
 				AND duration_seconds IS NULL
 			ORDER BY created_at DESC
 			LIMIT 1
 		`).get(agent.id, callerPhone || rawPhone, rawPhone || callerPhone)
+	}
+	if (!interaction && agent?.id) {
+		interaction = db.prepare(`
+			SELECT * FROM interactions
+			WHERE agent_id = ?
+				AND deleted_at IS NOT NULL
+				AND channel = 'voice'
+				AND (conversation_id LIKE 'voice_%' OR conversation_id LIKE 'web_voice_%')
+				AND datetime(created_at) >= datetime('now', '-1 hour')
+			ORDER BY created_at DESC
+			LIMIT 1
+		`).get(agent.id)
 	}
 	if (!interaction && !agent?.id) {
 		return
@@ -633,6 +742,21 @@ async function handlePostInteraction (data) {
 	const isTest = isWebCall || isTestPhone(callerPhone) || isTestPhone(rawPhone)
 	const isShortCall = duration < 15 || userTurns.length === 0
 	const billable = (isTest || isShortCall) ? 0 : 1
+	if (interaction?.deleted_at) {
+		const finalBillable = billable === 0 ? 0 : interaction.billable
+		db.prepare(`
+			UPDATE interactions
+			SET conversation_id = COALESCE(?, conversation_id),
+				duration_seconds = MAX(COALESCE(duration_seconds, 0), ?),
+				billable = ?,
+				updated_at = datetime('now')
+			WHERE id = ?
+		`).run(callId, duration, finalBillable, interaction.id)
+		if (finalBillable === 1 && interaction.agent_id) {
+			await recordBillableUsage(interaction.agent_id, interaction.id)
+		}
+		return
+	}
 	if (!interaction) {
 		interaction = db.prepare(`
 			INSERT INTO interactions (conversation_id, agent_id, caller_phone, duration_seconds, termination_reason, channel, billable, updated_at)
@@ -705,7 +829,8 @@ async function reconcilePendingSummaries () {
 		SELECT interactions.id, interactions.agent_id, agents.schema
 		FROM interactions
 		JOIN agents ON interactions.agent_id = agents.id
-		WHERE agents.schema IS NOT NULL AND agents.schema != '{}' AND agents.schema != ''
+		WHERE interactions.deleted_at IS NULL
+		AND agents.schema IS NOT NULL AND agents.schema != '{}' AND agents.schema != ''
 		AND (
 			interactions.summarized_at IS NULL
 			OR strftime('%s', interactions.summarized_at) < strftime('%s', (

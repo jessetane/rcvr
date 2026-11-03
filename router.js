@@ -14,6 +14,7 @@ const ROLE_CAPABILITIES = {
 		'notes:*',
 		'interactions:read',
 		'interactions:write',
+		'interactions:delete',
 		'mcp:*',
 		'voice:read'
 	],
@@ -23,6 +24,7 @@ const ROLE_CAPABILITIES = {
 		'notes:*',
 		'interactions:read',
 		'interactions:write',
+		'interactions:delete',
 		'mcp:read',
 		'voice:read'
 	]

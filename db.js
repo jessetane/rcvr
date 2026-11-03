@@ -139,6 +139,7 @@ db.exec(`
 		channel                 TEXT DEFAULT 'voice',
 		billable                INTEGER NOT NULL DEFAULT 1,
 		summarized_at           TEXT,
+		deleted_at              TEXT DEFAULT NULL,
 		updated_at              TEXT NOT NULL DEFAULT (datetime('now'))
 	)
 `)
