@@ -5,6 +5,11 @@ import * as sessions from '../api/sessions.js'
 import { parseCookies, getBaseUrl } from '../util.js'
 import { getProtectedResourceMetadata, getAuthServerMetadata } from '../oauth.js'
 
+function buildSessionCookie (req, value, maxAgeSeconds) {
+	const secure = getBaseUrl(req).startsWith('https://') ? '; Secure' : ''
+	return `session_id=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${secure}`
+}
+
 export function registerAuthRoutes () {
 	addRoute('GET', '/api/version', async () => version, {
 		summary: 'Get system version',
@@ -83,7 +88,7 @@ export function registerAuthRoutes () {
 		const target = query?.session_id || callerSessionId
 		const status = auth.getAuthStatus(target, { isCookieSession: Boolean(callerSessionId && callerSessionId === target) })
 		if (res && status.authenticated && status.complete && status.setCookie && status.session_id) {
-			res.setHeader('Set-Cookie', `session_id=${status.session_id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 60 * 60}`)
+			res.setHeader('Set-Cookie', buildSessionCookie(req, status.session_id, 30 * 24 * 60 * 60))
 		}
 		delete status.setCookie
 		return status
@@ -103,12 +108,12 @@ export function registerAuthRoutes () {
 		const ip = req?.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || headers?.['x-forwarded-for']?.split(',')[0]?.trim() || req?.socket?.remoteAddress || null
 		const isMagicTokenApproval = Boolean(body.token && !body.code && !body.identity && !body.identity_id && !body.resend)
 		const targetSessionId = body.session_id || callerSessionId
-		const result = await auth.answerChallenge(targetSessionId || body, body, ua, ip)
+		const result = await auth.answerChallenge(targetSessionId || body, body, ua, ip, session?.user_id || null)
 		if (result.complete && res && !isMagicTokenApproval) {
 			if (result.session?.id) {
-				res.setHeader('Set-Cookie', `session_id=${result.session.id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${30 * 24 * 60 * 60}`)
+				res.setHeader('Set-Cookie', buildSessionCookie(req, result.session.id, 30 * 24 * 60 * 60))
 			} else if (result.consent_token) {
-				res.setHeader('Set-Cookie', 'session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+				res.setHeader('Set-Cookie', buildSessionCookie(req, '', 0))
 			}
 		}
 		return result
@@ -333,7 +338,7 @@ export function registerAuthRoutes () {
 			sessions.logout(targetSessionId)
 		}
 		if (res) {
-			res.setHeader('Set-Cookie', 'session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+			res.setHeader('Set-Cookie', buildSessionCookie(req, '', 0))
 		}
 		return { ok: true }
 	}, {
@@ -341,10 +346,10 @@ export function registerAuthRoutes () {
 		summary: 'Log out current session',
 		description: 'Revokes and destroys the active session for the authenticated user.'
 	})
-	addRoute('DELETE', '/api/sessions/:sessionId', async ({ params, userId, session, res }) => {
+	addRoute('DELETE', '/api/sessions/:sessionId', async ({ params, userId, session, req, res }) => {
 		sessions.deleteSession(params.sessionId, userId, session?.id)
 		if (res && (session?.id === params.sessionId || params.sessionId === 'current')) {
-			res.setHeader('Set-Cookie', 'session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0')
+			res.setHeader('Set-Cookie', buildSessionCookie(req, '', 0))
 		}
 		return { ok: true }
 	}, {

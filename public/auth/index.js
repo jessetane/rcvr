@@ -1,10 +1,10 @@
 import state from '../state.js'
-import { escapeHtml } from '../util.js'
+import { escapeHtml, safeReturnTo } from '../util.js'
 
 class AuthConfirm extends HTMLElement {
 	connectedCallback () {
 		this.token = state.url.params.token || state.url.params.id || null
-		this.returnTo = state.url.params.return_to || null
+		this.returnTo = safeReturnTo(state.url.params.return_to)
 		this.inspection = null
 		this.error = null
 		this.busy = false

@@ -2,7 +2,15 @@ import { escapeHtml } from '../util.js'
 
 class OAuthAuthorize extends HTMLElement {
 	connectedCallback () {
-		this.query = Object.fromEntries(new URLSearchParams(window.location.search).entries())
+		this.rawSearch = window.location.search || ''
+		this.query = Object.fromEntries(new URLSearchParams(this.rawSearch).entries())
+		if (this.query.consent_token) {
+			const cleanParams = new URLSearchParams(this.rawSearch)
+			cleanParams.delete('consent_token')
+			const cleanSearch = cleanParams.toString()
+			const cleanUrl = window.location.pathname + (cleanSearch ? `?${cleanSearch}` : '') + window.location.hash
+			window.history.replaceState(null, '', cleanUrl)
+		}
 		this.prep = null
 		this.error = null
 		this.busy = false
@@ -45,7 +53,7 @@ class OAuthAuthorize extends HTMLElement {
 
 	prepare = async () => {
 		try {
-			const search = window.location.search || ''
+			const search = this.rawSearch || window.location.search || ''
 			const res = await fetch(`/oauth/authorize${search}`, {
 				headers: { Accept: 'application/json' }
 			})

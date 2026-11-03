@@ -64,12 +64,12 @@ function verifyEmailChallengeCode (challenge, meta, code, { deleteOnExhaust = fa
 	}
 }
 
-function ensureUserAndIdentity ({ userId = null, provider, identifier }) {
+function ensureUserAndIdentity ({ userId = null, provider, identifier, allowAttach = false }) {
 	let user = userId ? db.prepare(`SELECT * FROM users WHERE id = ?`).get(userId) : null
-	if (!user) {
+	if (!user && !userId) {
 		user = getUserByIdentifier(identifier)
 	}
-	if (!user) {
+	if (!user && !userId) {
 		const newId = crypto.randomUUID().replace(/-/g, '')
 		user = db.prepare(`
 			INSERT INTO users (id, display_name, required_factors)
@@ -81,10 +81,20 @@ function ensureUserAndIdentity ({ userId = null, provider, identifier }) {
 			VALUES (lower(hex(randomblob(16))), ?, ?, ?, 1, 1)
 		`).run(user.id, provider, identifier)
 	}
+	if (!user) {
+		const err = new Error('invalid or expired challenge')
+		err.status = 400
+		throw err
+	}
 	let identity = db.prepare(`
 		SELECT * FROM user_identities WHERE user_id = ? AND provider = ? AND identifier = ?
 	`).get(user.id, provider, identifier)
 	if (!identity) {
+		if (!allowAttach) {
+			const err = new Error('invalid or expired challenge')
+			err.status = 400
+			throw err
+		}
 		const hasContact = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND provider = ? AND is_contact = 1`).get(user.id, provider)
 		const hasProfile = db.prepare(`SELECT 1 FROM user_identities WHERE user_id = ? AND is_profile = 1`).get(user.id)
 		const id = crypto.randomUUID().replace(/-/g, '')
@@ -171,7 +181,7 @@ function resolveIdentityLinkOrMerge ({ targetUserId, provider, identifier, chall
 		db.prepare(`DELETE FROM sessions WHERE id = ?`).run(challengeRow.id)
 	}
 	if (!conflict) {
-		ensureUserAndIdentity({ userId: targetUserId, provider, identifier })
+		ensureUserAndIdentity({ userId: targetUserId, provider, identifier, allowAttach: true })
 	}
 	return {
 		ok: true,
@@ -403,20 +413,31 @@ async function verifyIdentityLink (userId, { provider, identifier, code, session
 	if (targetSessionId) {
 		linkChallenge = db.prepare(`
 			SELECT * FROM sessions
-			WHERE id = ? AND type = 'challenge' AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))
-		`).get(targetSessionId)
+			WHERE id = ? AND type = 'challenge'
+				AND json_extract(meta, '$.kind') = 'link'
+				AND json_extract(meta, '$.target_user_id') = ?
+				AND json_extract(meta, '$.identifier') = ?
+				AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))
+		`).get(targetSessionId, userId, cleanIdentifier)
 	}
 	if (!linkChallenge) {
 		linkChallenge = db.prepare(`
 			SELECT * FROM sessions
 			WHERE type = 'challenge'
+				AND json_extract(meta, '$.kind') = 'link'
+				AND json_extract(meta, '$.target_user_id') = ?
 				AND json_extract(meta, '$.identifier') = ?
 				AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))
-			ORDER BY (CASE WHEN json_extract(meta, '$.target_user_id') = ? THEN 0 ELSE 1 END), created_at DESC
+			ORDER BY created_at DESC
 			LIMIT 1
-		`).get(cleanIdentifier, userId)
+		`).get(userId, cleanIdentifier)
 	}
-	const existingLinkMeta = linkChallenge ? parseMeta(linkChallenge.meta) : null
+	if (!linkChallenge) {
+		const err = new Error('invalid or expired verification challenge')
+		err.status = 400
+		throw err
+	}
+	const existingLinkMeta = parseMeta(linkChallenge.meta)
 	if (provider === 'email') {
 		verifyEmailChallengeCode(linkChallenge, existingLinkMeta, code, { deleteOnExhaust: true })
 	} else if (provider === 'phone') {

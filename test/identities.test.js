@@ -652,4 +652,130 @@ test('Identities data model & MFA test suite', async (t) => {
 		})
 		assert.equal(secondGetHeaders['Set-Cookie'], undefined)
 	})
+
+	await t.test('security: prevent ATO via createChallenge session_id reuse across users or unlinked identities', async () => {
+		const u = uid()
+		const victimPhone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
+		const attackerEmail = `attacker_fresh_${u}@example.com`
+		const otherUserEmail = `other_user_${u}@example.com`
+		// Create victim user
+		const rV = await auth.createChallenge(victimPhone)
+		const vV = await auth.answerChallenge(rV.session_id, { code: '000000' })
+		const victim = vV.user
+		// Create another user
+		const rO = await auth.createChallenge(otherUserEmail)
+		const otpO = getEmailChallengeOtp(otherUserEmail)
+		const vO = await auth.answerChallenge(rO.session_id, { code: otpO.code })
+		const otherUser = vO.user
+		const otherIdent = auth.listIdentities(otherUser.id)[0]
+		// 1. Start a login challenge for victim
+		const victimChall = await auth.createChallenge(victimPhone)
+		// 2. Attacker tries to pass victimChall.session_id while selecting otherUser's identity_id -> must fail
+		await assert.rejects(
+			async () => auth.createChallenge({ session_id: victimChall.session_id, identity_id: otherIdent.id }),
+			(err) => err.status === 400 && /identity not found/i.test(err.message)
+		)
+		// 3. Attacker reuses victimChall.session_id with a brand-new unlinked email -> must NOT bind to victim.id!
+		const switchedChall = await auth.createChallenge({ session_id: victimChall.session_id, identifier: attackerEmail })
+		assert.notEqual(switchedChall.session_id, victimChall.session_id)
+		const attackerOtp = getEmailChallengeOtp(attackerEmail)
+		const approved = await auth.approveMagicOtp(attackerOtp.token)
+		assert.notEqual(approved.user.id, victim.id)
+		const victimIdents = auth.listIdentities(victim.id)
+		assert.equal(victimIdents.some(i => i.identifier === attackerEmail), false)
+		// 4. Direct ensureUserAndIdentity without allowAttach rejects attaching unlinked identity to existing userId
+		const { ensureUserAndIdentity } = await import('../api/account.js')
+		assert.throws(
+			() => ensureUserAndIdentity({ userId: victim.id, provider: 'email', identifier: `unlinked_${u}@example.com` }),
+			(err) => err.status === 400 && /invalid or expired challenge/i.test(err.message)
+		)
+	})
+
+	await t.test('security: prevent 1-click reverse account merge via magic link when caller is not signed in as requesting user', async () => {
+		const u = uid()
+		const attackerPhone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
+		const victimEmail = `victim_merge_${u}@example.com`
+		// Create victim account with victimEmail
+		const rV = await auth.createChallenge(victimEmail)
+		const otpV = getEmailChallengeOtp(victimEmail)
+		const vV = await auth.answerChallenge(rV.session_id, { code: otpV.code })
+		const victim = vV.user
+		// Create attacker account with attackerPhone
+		const rA = await auth.createChallenge(attackerPhone)
+		const vA = await auth.answerChallenge(rA.session_id, { code: '000000' })
+		const attacker = vA.user
+		// Attacker requests linking victimEmail to attacker's account
+		const linkReq = await auth.requestIdentityLink(attacker.id, { provider: 'email', identifier: victimEmail })
+		assert.equal(linkReq.willMerge, true)
+		const linkOtp = getEmailChallengeOtp(victimEmail)
+		// 1. Victim clicks magic link in their own browser (unauthenticated or authenticated as victim, NOT attacker) -> 403
+		await assert.rejects(
+			async () => rest.dispatchApiRequest({
+				method: 'PATCH',
+				url: '/api/auth',
+				body: { token: linkOtp.token }
+			}),
+			(err) => err.status === 403 && /Must be signed in to the requesting account to merge accounts/i.test(err.message)
+		)
+		await assert.rejects(
+			async () => rest.dispatchApiRequest({
+				method: 'PATCH',
+				url: '/api/auth',
+				session: { user_id: victim.id },
+				body: { token: linkOtp.token }
+			}),
+			(err) => err.status === 403
+		)
+		// Victim still exists!
+		assert.ok(db.prepare('SELECT id FROM users WHERE id = ?').get(victim.id))
+		// 2. When authenticated as attacker (who owns both accounts and is signed in to attacker), approval succeeds
+		const mergeRes = await rest.dispatchApiRequest({
+			method: 'PATCH',
+			url: '/api/auth',
+			session: { user_id: attacker.id },
+			body: { token: linkOtp.token }
+		})
+		assert.equal(mergeRes.ok, true)
+		assert.equal(mergeRes.merged, true)
+	})
+
+	await t.test('security: verifyIdentityLink requires an active link challenge owned by caller for both phone and email', async () => {
+		const u = uid()
+		const userAPhone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
+		const userBPhone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
+		const unrequestedPhone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
+		const targetEmail = `target_link_${u}@example.com`
+		const rA = await auth.createChallenge(userAPhone)
+		const userA = (await auth.answerChallenge(rA.session_id, { code: '000000' })).user
+		const rB = await auth.createChallenge(userBPhone)
+		const userB = (await auth.answerChallenge(rB.session_id, { code: '000000' })).user
+		// 1. Calling verifyIdentityLink for phone without calling requestIdentityLink first -> 400
+		await assert.rejects(
+			async () => auth.verifyIdentityLink(userA.id, { provider: 'phone', identifier: unrequestedPhone, code: '000000' }),
+			(err) => err.status === 400 && /invalid or expired verification challenge/i.test(err.message)
+		)
+		// 2. User B requests linking targetEmail; User A tries to verify it against User A's account -> 400
+		await auth.requestIdentityLink(userB.id, { provider: 'email', identifier: targetEmail })
+		const otp = getEmailChallengeOtp(targetEmail)
+		await assert.rejects(
+			async () => auth.verifyIdentityLink(userA.id, { provider: 'email', identifier: targetEmail, code: otp.code }),
+			(err) => err.status === 400 && /invalid or expired verification challenge/i.test(err.message)
+		)
+	})
+
+	await t.test('security: Set-Cookie includes Secure flag when request is over HTTPS', async () => {
+		const phone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
+		const r = await auth.createChallenge(phone)
+		const patchHeaders = {}
+		const mockRes = { setHeader (k, v) { patchHeaders[k] = v } }
+		await rest.dispatchApiRequest({
+			method: 'PATCH',
+			url: '/api/auth',
+			req: { headers: { host: 'app.example.com', 'x-forwarded-proto': 'https' } },
+			res: mockRes,
+			body: { session_id: r.session_id, code: '000000' }
+		})
+		assert.ok(patchHeaders['Set-Cookie'])
+		assert.match(patchHeaders['Set-Cookie'], /;\s*Secure/)
+	})
 })

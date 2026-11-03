@@ -250,10 +250,20 @@ async function createChallenge (arg, userAgent, ip, returnTo, existingSessionId 
 	let provider = null
 	let identifier = null
 	let targetUserId = existingChallenge?.user_id || null
-	const verifiedIdentities = existingChallenge ? parseVerifiedIdentities(existingChallenge.verified_identities) : []
+	let verifiedIdentities = existingChallenge ? parseVerifiedIdentities(existingChallenge.verified_identities) : []
 	const rawIdentity = opts.identity || opts.identity_id || null
 	if (rawIdentity) {
-		const identRow = db.prepare(`SELECT * FROM user_identities WHERE id = ? OR identifier = ?`).get(rawIdentity, rawIdentity)
+		let identRow = null
+		if (existingChallenge) {
+			if (!existingChallenge.user_id) {
+				const err = new Error('cannot select identity on unlinked challenge')
+				err.status = 400
+				throw err
+			}
+			identRow = db.prepare(`SELECT * FROM user_identities WHERE user_id = ? AND (id = ? OR identifier = ?)`).get(existingChallenge.user_id, rawIdentity, rawIdentity)
+		} else {
+			identRow = db.prepare(`SELECT * FROM user_identities WHERE id = ? OR identifier = ?`).get(rawIdentity, rawIdentity)
+		}
 		if (!identRow) {
 			const err = new Error('identity not found')
 			err.status = 400
@@ -289,9 +299,12 @@ async function createChallenge (arg, userAgent, ip, returnTo, existingSessionId 
 			}
 		}
 		const existingUser = getUserByIdentifier(identifier)
-		if (existingUser) {
-			targetUserId = existingUser.id
+		if (existingChallenge && existingChallenge.user_id && (!existingUser || existingUser.id !== existingChallenge.user_id)) {
+			existingChallenge = null
+			existingMeta = {}
+			verifiedIdentities = []
 		}
+		targetUserId = existingUser?.id || null
 	}
 	const isEmail = provider === 'email'
 	const code = isEmail ? String(Math.floor(100000 + Math.random() * 900000)) : null
@@ -395,7 +408,7 @@ function inspectMagicOtp (token) {
 	}
 }
 
-async function approveMagicOtp (token) {
+async function approveMagicOtp (token, sessionUserId = null) {
 	if (!token) {
 		const err = new Error('token required')
 		err.status = 400
@@ -416,6 +429,12 @@ async function approveMagicOtp (token) {
 	if (meta.kind === 'link' && meta.target_user_id) {
 		const user = db.prepare(`SELECT * FROM users WHERE id = ?`).get(meta.target_user_id)
 		if (user) {
+			const conflict = getUserByIdentifier(email)
+			if (conflict && conflict.id !== meta.target_user_id && sessionUserId !== meta.target_user_id) {
+				const err = new Error('Must be signed in to the requesting account to merge accounts')
+				err.status = 403
+				throw err
+			}
 			const res = resolveIdentityLinkOrMerge({
 				targetUserId: user.id,
 				provider: 'email',
@@ -525,7 +544,7 @@ async function approveMagicOtp (token) {
 	}
 }
 
-async function answerChallenge (sessionIdOrBody, bodyArg = {}, userAgent, ip) {
+async function answerChallenge (sessionIdOrBody, bodyArg = {}, userAgent, ip, sessionUserId = null) {
 	let sessionId = null
 	let body = {}
 	if (typeof sessionIdOrBody === 'string') {
@@ -536,7 +555,7 @@ async function answerChallenge (sessionIdOrBody, bodyArg = {}, userAgent, ip) {
 		sessionId = body.session_id || null
 	}
 	if (body.token && !body.code && !body.identity && !body.identity_id && !body.resend) {
-		return await approveMagicOtp(body.token)
+		return await approveMagicOtp(body.token, sessionUserId)
 	}
 	if (!sessionId) {
 		const err = new Error('challenge session missing, please start over')
