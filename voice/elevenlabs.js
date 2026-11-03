@@ -145,7 +145,7 @@ class ElevenLabsProvider extends VoiceProvider {
 	verifySignature (rawBody, signature) {
 		const secret = process.env.ELEVENLABS_WEBHOOK_SECRET
 		if (!secret) {
-			return true
+			return Boolean(process.env.NODE_TEST_CONTEXT)
 		}
 		if (!signature) return false
 		const parts = Object.fromEntries(signature.split(',').map(p => p.split('=')))

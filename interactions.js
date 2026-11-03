@@ -590,28 +590,26 @@ async function handlePostInteraction (data) {
 		console.log('post-interaction webhook received:', { callId, callerPhone, durationSeconds, voiceAgentId })
 	}
 	let interaction = callId ? db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(callId) : null
-	const agent = voiceAgentId ? db.prepare('SELECT id FROM agents WHERE voice_agent_id = ? OR id = ?').get(voiceAgentId, voiceAgentId) : null
-	if (!interaction && (callerPhone || rawPhone)) {
-		if (agent?.id) {
-			interaction = db.prepare(`
-				SELECT * FROM interactions
-				WHERE agent_id = ?
-					AND (caller_phone = ? OR caller_phone = ?)
-					AND channel = 'voice'
-					AND duration_seconds IS NULL
-				ORDER BY created_at DESC
-				LIMIT 1
-			`).get(agent.id, callerPhone || rawPhone, rawPhone || callerPhone)
-		} else {
-			interaction = db.prepare(`
-				SELECT * FROM interactions
-				WHERE (caller_phone = ? OR caller_phone = ?)
-					AND channel = 'voice'
-					AND duration_seconds IS NULL
-				ORDER BY created_at DESC
-				LIMIT 1
-			`).get(callerPhone || rawPhone, rawPhone || callerPhone)
-		}
+	const agent = voiceAgentId ? db.prepare('SELECT id, voice_provider, status, phone FROM agents WHERE voice_agent_id = ? OR id = ?').get(voiceAgentId, voiceAgentId) : null
+	if (data.provider && agent && (agent.voice_provider || 'retell').toLowerCase() !== data.provider.toLowerCase()) {
+		return
+	}
+	if (interaction && agent?.id && interaction.agent_id && interaction.agent_id !== agent.id) {
+		return
+	}
+	if (!interaction && (callerPhone || rawPhone) && agent?.id) {
+		interaction = db.prepare(`
+			SELECT * FROM interactions
+			WHERE agent_id = ?
+				AND (caller_phone = ? OR caller_phone = ?)
+				AND channel = 'voice'
+				AND duration_seconds IS NULL
+			ORDER BY created_at DESC
+			LIMIT 1
+		`).get(agent.id, callerPhone || rawPhone, rawPhone || callerPhone)
+	}
+	if (!interaction && !agent?.id) {
+		return
 	}
 	const turns = normalizedTurns || []
 	const duration = durationSeconds !== undefined && durationSeconds !== null ? Math.max(0, Math.round(Number(durationSeconds) || 0)) : (interaction?.duration_seconds ?? 0)

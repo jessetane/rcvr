@@ -12,7 +12,7 @@ const auth = TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN
 
 export function verifyTwilioSignature (url, params = {}, signature = '', authToken = process.env.TWILIO_AUTH_TOKEN) {
 	if (!authToken) {
-		return !signature
+		return Boolean(process.env.NODE_TEST_CONTEXT) && !signature
 	}
 	if (!signature || typeof signature !== 'string') return false
 	const sortedKeys = Object.keys(params || {}).sort()
@@ -474,12 +474,11 @@ export async function bridgeCall (agentPhone, callerPhone, destinationPhone) {
 export async function startVerify (to, channel = 'sms') {
 	const verifyChannel = channel === 'call' ? 'call' : 'sms'
 	const verifySid = process.env.TWILIO_VERIFY_SERVICE_SID
-	if (!auth || !verifySid) {
-		if (!process.env.NODE_TEST_CONTEXT) {
-			console.warn('Twilio credentials missing, logging OTP to console instead.')
-			console.log(`Verify started for ${to} via ${verifyChannel} - check Twilio Verify logs for actual code`)
-		}
+	if (Boolean(process.env.NODE_TEST_CONTEXT) || isTestPhone(to)) {
 		return
+	}
+	if (!auth || !verifySid) {
+		throw new Error('Twilio Verify is not configured')
 	}
 	const url = `https://verify.twilio.com/v2/Services/${verifySid}/Verifications`
 	const res = await request(url, {
@@ -504,11 +503,11 @@ export async function startVerify (to, channel = 'sms') {
 
 export async function checkVerify (to, code) {
 	const verifySid = process.env.TWILIO_VERIFY_SERVICE_SID
-	if (!auth || !verifySid) {
-		if (!process.env.NODE_TEST_CONTEXT) {
-			console.warn('Twilio credentials missing, mocking verify check (always true)')
-		}
+	if (Boolean(process.env.NODE_TEST_CONTEXT) || isTestPhone(to)) {
 		return true
+	}
+	if (!auth || !verifySid) {
+		throw new Error('Twilio Verify is not configured')
 	}
 	const url = `https://verify.twilio.com/v2/Services/${verifySid}/VerificationCheck`
 	const res = await request(url, {
@@ -533,10 +532,31 @@ export async function checkVerify (to, code) {
 	return data.status === 'approved'
 }
 
+function validateTwilioMediaUrl (rawUrl) {
+	let parsed
+	try {
+		parsed = new URL(rawUrl)
+	} catch {
+		throw new Error(`Invalid media URL: ${rawUrl}`)
+	}
+	const host = parsed.hostname.toLowerCase()
+	const isLocalTest = Boolean(process.env.NODE_TEST_CONTEXT) && (host === 'localhost' || host === '127.0.0.1') && (parsed.protocol === 'http:' || parsed.protocol === 'https:')
+	if (isLocalTest) return parsed
+	if (parsed.protocol !== 'https:') {
+		throw new Error(`Disallowed media URL protocol: ${parsed.protocol}`)
+	}
+	const isTwilioHost = host === 'api.twilio.com' || host.endsWith('.twilio.com') || host.endsWith('.twiliocdn.com')
+	if (!isTwilioHost) {
+		throw new Error(`Disallowed media URL host: ${parsed.hostname}`)
+	}
+	return parsed
+}
+
 export async function fetchTwilioMedia (mediaUrl) {
-	let currentUrl = mediaUrl
+	let parsed = validateTwilioMediaUrl(mediaUrl)
+	let currentUrl = parsed.toString()
 	let headers = {}
-	if (auth && currentUrl.includes('api.twilio.com')) {
+	if (auth && parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'api.twilio.com') {
 		headers['Authorization'] = `Basic ${auth}`
 	}
 	let res = await fetch(currentUrl, { headers, redirect: 'manual' })
@@ -544,9 +564,10 @@ export async function fetchTwilioMedia (mediaUrl) {
 	while ([301, 302, 303, 307, 308].includes(res.status) && hops < 5) {
 		const location = res.headers.get('location')
 		if (!location) break
-		currentUrl = new URL(location, currentUrl).toString()
+		parsed = validateTwilioMediaUrl(new URL(location, currentUrl).toString())
+		currentUrl = parsed.toString()
 		headers = {}
-		if (auth && currentUrl.includes('api.twilio.com')) {
+		if (auth && parsed.protocol === 'https:' && parsed.hostname.toLowerCase() === 'api.twilio.com') {
 			headers['Authorization'] = `Basic ${auth}`
 		}
 		res = await fetch(currentUrl, { headers, redirect: 'manual' })

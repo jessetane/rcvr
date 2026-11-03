@@ -157,7 +157,7 @@ function logout (sessionId) {
 	db.prepare(`DELETE FROM sessions WHERE id = ?`).run(sessionId)
 }
 
-function saveOAuthState ({ token, agentId, mcpUrl, tokenEndpoint, redirectUri, codeVerifier, clientId = null, clientSecret = null }) {
+function saveOAuthState ({ token, userId = null, agentId, mcpUrl, tokenEndpoint, redirectUri, codeVerifier, clientId = null, clientSecret = null }) {
 	cleanExpiredSessions()
 	const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
 	const meta = JSON.stringify({
@@ -170,9 +170,9 @@ function saveOAuthState ({ token, agentId, mcpUrl, tokenEndpoint, redirectUri, c
 		client_secret: clientSecret
 	})
 	db.prepare(`
-		INSERT OR REPLACE INTO sessions (id, type, name, meta, expires_at)
-		VALUES (?, 'oauth_state', 'MCP OAuth State', ?, ?)
-	`).run(token, meta, expiresAt)
+		INSERT OR REPLACE INTO sessions (id, user_id, type, name, meta, expires_at)
+		VALUES (?, ?, 'oauth_state', 'MCP OAuth State', ?, ?)
+	`).run(token, userId, meta, expiresAt)
 }
 
 function consumeOAuthState (token) {
@@ -187,6 +187,7 @@ function consumeOAuthState (token) {
 	const meta = parseMeta(row.meta)
 	return {
 		token: row.id,
+		user_id: row.user_id || null,
 		agent_id: meta.agent_id,
 		mcp_url: meta.mcp_url,
 		token_endpoint: meta.token_endpoint,

@@ -591,7 +591,7 @@ async function remove (agentId, requestingUserId = null) {
 	return true
 }
 
-async function startMcpServerOAuth (agentId, mcpUrl, baseUrl = null) {
+async function startMcpServerOAuth (agentId, mcpUrl, baseUrl = null, userId = null) {
 	if (!mcpUrl) {
 		const err = new Error('url query param required')
 		err.status = 400
@@ -618,6 +618,7 @@ async function startMcpServerOAuth (agentId, mcpUrl, baseUrl = null) {
 	}
 	saveOAuthState({
 		token: stateToken,
+		userId,
 		agentId,
 		mcpUrl,
 		tokenEndpoint: oauthInfo.tokenEndpoint,
@@ -642,7 +643,7 @@ async function startMcpServerOAuth (agentId, mcpUrl, baseUrl = null) {
 	return { redirectUrl: authUrl.toString(), state: stateToken }
 }
 
-async function completeMcpServerOAuth ({ code, state, error }) {
+async function completeMcpServerOAuth ({ code, state, error, userId = null }) {
 	if (error) {
 		const err = new Error(`OAuth authorization failed: ${error}`)
 		err.status = 400
@@ -657,6 +658,11 @@ async function completeMcpServerOAuth ({ code, state, error }) {
 	if (!oauthState) {
 		const err = new Error('Invalid or expired OAuth state')
 		err.status = 400
+		throw err
+	}
+	if (oauthState.user_id && oauthState.user_id !== userId) {
+		const err = new Error('OAuth session mismatch')
+		err.status = 403
 		throw err
 	}
 	const token = await exchangeOAuthCode(oauthState.token_endpoint, code, oauthState.redirect_uri, oauthState.code_verifier, oauthState.client_id, oauthState.client_secret)
@@ -1214,7 +1220,10 @@ function removeMcpServer (agentId, serverId) {
 }
 
 function getAgentMcpToken (agentId) {
-	const secret = process.env.APP_SECRET || process.env.TWILIO_AUTH_TOKEN || 'mcp-secret'
+	const secret = process.env.APP_SECRET || process.env.TWILIO_AUTH_TOKEN || (process.env.NODE_TEST_CONTEXT ? 'mcp-secret' : '')
+	if (!secret) {
+		throw new Error('APP_SECRET is required')
+	}
 	return crypto.createHmac('sha256', secret).update(String(agentId)).digest('hex')
 }
 

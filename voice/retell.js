@@ -166,8 +166,11 @@ class RetellProvider extends VoiceProvider {
 			try {
 				secret = this.getApiKey()
 			} catch (e) {
-				return true
+				return Boolean(process.env.NODE_TEST_CONTEXT)
 			}
+		}
+		if (!secret) {
+			return Boolean(process.env.NODE_TEST_CONTEXT)
 		}
 		if (!signature) return false
 		const parts = Object.fromEntries(signature.split(',').map(p => p.split('=')))

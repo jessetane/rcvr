@@ -1,5 +1,5 @@
 import RpcEngine from 'rpc-engine'
-import { getAppName } from './util.js'
+import { getAppName, validateExternalUrl } from './util.js'
 import { executeRoute, getApiSpec, getMcpToolBags } from './router.js'
 import * as interactions from './interactions.js'
 
@@ -252,6 +252,7 @@ async function dispatchMcp (body, context = {}) {
 }
 
 async function sendJsonRpc (url, method, params = {}, token = null) {
+	validateExternalUrl(url)
 	const headers = {
 		'Content-Type': 'application/json'
 	}
@@ -303,6 +304,7 @@ function parseMcpToolResult (result) {
 }
 
 async function fetchMcpToolsHttp (serverUrl, token = null) {
+	validateExternalUrl(serverUrl)
 	try {
 		await sendJsonRpc(serverUrl, 'initialize', {
 			protocolVersion: '2024-11-05',
@@ -354,6 +356,7 @@ async function callMcpTool (serverUrl, toolName, args = {}, token = null) {
 }
 
 async function openSseSession (serverUrl, token = null, timeoutMs = 15000) {
+	validateExternalUrl(serverUrl)
 	const controller = new AbortController()
 	const timer = setTimeout(() => controller.abort(new Error('SSE connection timed out')), timeoutMs)
 	const headers = { 'Accept': 'text/event-stream' }
@@ -396,6 +399,7 @@ async function openSseSession (serverUrl, token = null, timeoutMs = 15000) {
 		}
 		if (evt.type === 'endpoint' && evt.data) {
 			endpointUrl = new URL(evt.data, serverUrl).toString()
+			validateExternalUrl(endpointUrl)
 		}
 	}
 	async function sendRpc (method, params = {}) {

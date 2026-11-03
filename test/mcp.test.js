@@ -506,4 +506,39 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.equal(missingParamParsed.isError, true)
 		assert.match(missingParamParsed.content[0].text, /"agentId" is required for notes\.list/)
 	})
+
+	await t.test('SSRF protection blocks private/metadata URLs and completeMcpServerOAuth enforces user_id session binding', async () => {
+		const { validateExternalUrl } = await import('../util.js')
+		assert.throws(() => validateExternalUrl('http://169.254.169.254/latest/meta-data/'), /Blocked internal or loopback URL/)
+		assert.throws(() => validateExternalUrl('http://10.0.0.1:8080/mcp'), /Blocked internal or loopback URL/)
+		assert.throws(() => validateExternalUrl('http://192.168.1.1/mcp'), /Blocked internal or loopback URL/)
+		assert.throws(() => validateExternalUrl('http://172.16.0.1/mcp'), /Blocked internal or loopback URL/)
+		assert.throws(() => validateExternalUrl('file:///etc/passwd'), /Unsupported URL protocol/)
+		const savedTestCtx = process.env.NODE_TEST_CONTEXT
+		try {
+			delete process.env.NODE_TEST_CONTEXT
+			assert.throws(() => validateExternalUrl('http://127.0.0.1:8080/mcp'), /Blocked internal or loopback URL/)
+			assert.throws(() => validateExternalUrl('http://localhost:8080/mcp'), /Blocked internal or loopback URL/)
+		} finally {
+			process.env.NODE_TEST_CONTEXT = savedTestCtx
+		}
+		const { saveOAuthState } = await import('../api/sessions.js')
+		const stateToken = 'test_oauth_state_' + Math.random().toString(36).slice(2, 10)
+		const ownerUserId = 'owner_u_' + Math.random().toString(36).slice(2, 8)
+		const otherUserId = 'other_u_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Owner'), (?, 'Other')`).run(ownerUserId, otherUserId)
+		saveOAuthState({
+			token: stateToken,
+			userId: ownerUserId,
+			agentId: 'some_agent',
+			mcpUrl: 'https://mcp.example.com/sse',
+			tokenEndpoint: 'https://mcp.example.com/token',
+			redirectUri: 'http://localhost:8080/api/mcp/oauth/callback',
+			codeVerifier: 'verifier_123'
+		})
+		await assert.rejects(
+			() => agents.completeMcpServerOAuth({ code: 'auth_code_123', state: stateToken, userId: otherUserId }),
+			(err) => err.status === 403 && /OAuth session mismatch/i.test(err.message)
+		)
+	})
 })

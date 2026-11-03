@@ -504,9 +504,9 @@ export function registerAgentRoutes () {
 			action: 'remove'
 		}
 	})
-	addRoute('GET', '/api/agents/:agentId/mcp-servers/oauth/start', async ({ params, query, req, res }) => {
+	addRoute('GET', '/api/agents/:agentId/mcp-servers/oauth/start', async ({ params, query, req, res, userId }) => {
 		const mcpUrl = query?.url
-		const { redirectUrl } = await agents.startMcpServerOAuth(params.agentId, mcpUrl, getBaseUrl(req))
+		const { redirectUrl } = await agents.startMcpServerOAuth(params.agentId, mcpUrl, getBaseUrl(req), userId)
 		if (res) {
 			res.statusCode = 302
 			res.setHeader('Location', redirectUrl)
@@ -531,11 +531,12 @@ export function registerAgentRoutes () {
 			action: 'start_oauth'
 		}
 	})
-	addRoute('GET', '/api/mcp/oauth/callback', async ({ query, res }) => {
+	addRoute('GET', '/api/mcp/oauth/callback', async ({ query, res, userId, session }) => {
 		const { redirectPath } = await agents.completeMcpServerOAuth({
 			code: query?.code,
 			state: query?.state,
-			error: query?.error
+			error: query?.error,
+			userId: userId || session?.user_id || null
 		})
 		if (res) {
 			res.statusCode = 302

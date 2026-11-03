@@ -165,7 +165,7 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 			call: {
 				call_id: webCallId,
 				call_type: 'web_call',
-				agent_id: agent.voice_agent_id,
+				agent_id: agent.voice_agent_id || agent.id,
 				duration_ms: 45000,
 				disconnection_reason: 'user_hung_up',
 				retell_llm_dynamic_variables: {
@@ -487,5 +487,36 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		const usageAfterCancel = await agents.getUsage(sb4.id, adminId)
 		assert.equal(usageAfterCancel.test_voice_calls, 1)
 		assert.equal(usageAfterCancel.test_voice_seconds, 120)
+	})
+
+	await t.test('voice webhook signature fails closed outside NODE_TEST_CONTEXT and post-interaction scopes to agent', async () => {
+		const retell = voice.getProvider('retell')
+		const eleven = voice.getProvider('elevenlabs')
+		const savedTestCtx = process.env.NODE_TEST_CONTEXT
+		try {
+			delete process.env.NODE_TEST_CONTEXT
+			assert.equal(retell.verifySignature(Buffer.from('{}'), ''), false)
+			assert.equal(eleven.verifySignature(Buffer.from('{}'), ''), false)
+		} finally {
+			process.env.NODE_TEST_CONTEXT = savedTestCtx
+		}
+		const agentA = await agents.create({ name: 'Isolation Agent A' })
+		const agentB = await agents.create({ name: 'Isolation Agent B' })
+		const sharedCallId = `cross_agent_call_${Date.now()}`
+		db.prepare(`
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable)
+			VALUES (?, ?, '+15551112222', 'voice', 0)
+		`).run(sharedCallId, agentA.id)
+		await interactions.handlePostInteraction({
+			provider: 'retell',
+			callId: sharedCallId,
+			agentId: agentB.id,
+			callerPhone: '+15551112222',
+			durationSeconds: 99,
+			turns: [{ role: 'user', content: 'Injected into wrong agent' }]
+		})
+		const rowA = db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(sharedCallId)
+		assert.equal(rowA.agent_id, agentA.id)
+		assert.equal(rowA.duration_seconds, null)
 	})
 })

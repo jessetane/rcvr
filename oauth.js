@@ -1,5 +1,5 @@
 import crypto from 'crypto'
-import { getAppName } from './util.js'
+import { getAppName, validateExternalUrl } from './util.js'
 
 export {
 	generatePkce,
@@ -107,7 +107,7 @@ function parseWwwAuthenticate (header) {
 }
 
 async function fetchAuthServerMetadata (authServerUrl) {
-	const parsed = new URL(authServerUrl)
+	const parsed = validateExternalUrl(authServerUrl)
 	const origin = parsed.origin
 	const pathname = parsed.pathname.replace(/\/+$/, '')
 	const candidateUrls = []
@@ -121,6 +121,7 @@ async function fetchAuthServerMetadata (authServerUrl) {
 	candidateUrls.push(`${origin}/.well-known/openid-configuration`)
 	for (const url of candidateUrls) {
 		try {
+			validateExternalUrl(url)
 			const res = await fetch(url)
 			if (!res.ok) continue
 			const contentType = res.headers.get('content-type') || ''
@@ -140,7 +141,7 @@ async function fetchAuthServerMetadata (authServerUrl) {
 }
 
 async function discoverOAuth (serverUrl) {
-	const parsedUrl = new URL(serverUrl)
+	const parsedUrl = validateExternalUrl(serverUrl)
 	const origin = parsedUrl.origin
 	const pathname = parsedUrl.pathname.replace(/\/+$/, '')
 	let headerResourceMetadata = null
@@ -173,6 +174,7 @@ async function discoverOAuth (serverUrl) {
 	let prmData = null
 	for (const url of prmEndpoints) {
 		try {
+			validateExternalUrl(url)
 			const res = await fetch(url)
 			if (!res.ok) continue
 			const contentType = res.headers.get('content-type') || ''
@@ -191,9 +193,13 @@ async function discoverOAuth (serverUrl) {
 	}
 	if (prmData) {
 		if (prmData.authorization_endpoint) {
+			validateExternalUrl(prmData.authorization_endpoint)
+			const tokenEp = prmData.token_endpoint || `${origin}/oauth/token`
+			validateExternalUrl(tokenEp)
+			if (prmData.registration_endpoint) validateExternalUrl(prmData.registration_endpoint)
 			return {
 				authorizationEndpoint: prmData.authorization_endpoint,
-				tokenEndpoint: prmData.token_endpoint || `${origin}/oauth/token`,
+				tokenEndpoint: tokenEp,
 				registrationEndpoint: prmData.registration_endpoint || null,
 				scopesSupported: prmData.scopes_supported || (headerScope ? [headerScope] : []),
 				resource: prmData.resource || serverUrl
@@ -203,9 +209,13 @@ async function discoverOAuth (serverUrl) {
 			for (const authServer of prmData.authorization_servers) {
 				const authMeta = await fetchAuthServerMetadata(authServer)
 				if (authMeta?.authorization_endpoint) {
+					validateExternalUrl(authMeta.authorization_endpoint)
+					const tokenEp = authMeta.token_endpoint || `${new URL(authServer).origin}/oauth/token`
+					validateExternalUrl(tokenEp)
+					if (authMeta.registration_endpoint) validateExternalUrl(authMeta.registration_endpoint)
 					return {
 						authorizationEndpoint: authMeta.authorization_endpoint,
-						tokenEndpoint: authMeta.token_endpoint || `${new URL(authServer).origin}/oauth/token`,
+						tokenEndpoint: tokenEp,
 						registrationEndpoint: authMeta.registration_endpoint || null,
 						scopesSupported: prmData.scopes_supported || authMeta.scopes_supported || (headerScope ? [headerScope] : []),
 						resource: prmData.resource || serverUrl
@@ -216,15 +226,20 @@ async function discoverOAuth (serverUrl) {
 	}
 	const authMeta = await fetchAuthServerMetadata(serverUrl)
 	if (authMeta?.authorization_endpoint) {
+		validateExternalUrl(authMeta.authorization_endpoint)
+		const tokenEp = authMeta.token_endpoint || `${origin}/oauth/token`
+		validateExternalUrl(tokenEp)
+		if (authMeta.registration_endpoint) validateExternalUrl(authMeta.registration_endpoint)
 		return {
 			authorizationEndpoint: authMeta.authorization_endpoint,
-			tokenEndpoint: authMeta.token_endpoint || `${origin}/oauth/token`,
+			tokenEndpoint: tokenEp,
 			registrationEndpoint: authMeta.registration_endpoint || null,
 			scopesSupported: authMeta.scopes_supported || (headerScope ? [headerScope] : []),
 			resource: serverUrl
 		}
 	}
 	if (headerAuthUri) {
+		validateExternalUrl(headerAuthUri)
 		return {
 			authorizationEndpoint: headerAuthUri,
 			tokenEndpoint: `${origin}/oauth/token`,
@@ -237,6 +252,7 @@ async function discoverOAuth (serverUrl) {
 }
 
 async function registerOAuthClient (registrationEndpoint, redirectUri) {
+	validateExternalUrl(registrationEndpoint)
 	const res = await fetch(registrationEndpoint, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
@@ -263,6 +279,7 @@ async function registerOAuthClient (registrationEndpoint, redirectUri) {
 }
 
 async function exchangeOAuthCode (tokenEndpoint, code, redirectUri, codeVerifier, clientId = null, clientSecret = null) {
+	validateExternalUrl(tokenEndpoint)
 	const params = new URLSearchParams({
 		grant_type: 'authorization_code',
 		client_id: clientId || getAppName().toLowerCase(),

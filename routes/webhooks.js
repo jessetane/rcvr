@@ -27,13 +27,9 @@ function parseWebhookBody (body) {
 function checkTwilioWebhookAuth (req, headers, payload) {
 	const reqHeaders = req?.headers || headers || {}
 	const signature = reqHeaders['x-twilio-signature'] || ''
-	const rawFrom = payload?.From || payload?.from || ''
-	const rawTo = payload?.To || payload?.to || ''
-	const isSimulated = (process.env.NODE_TEST_CONTEXT && !signature) || (isTestPhone(rawFrom) && !signature) || (isTestPhone(rawTo) && !signature)
-	if (!signature && isSimulated) return
-	if (!process.env.TWILIO_AUTH_TOKEN && !signature) return
+	if (Boolean(process.env.NODE_TEST_CONTEXT) && !signature) return
 	const fullUrl = `${getBaseUrl(req)}${req?.url || ''}`
-	if (!verifyTwilioSignature(fullUrl, payload, signature)) {
+	if (!process.env.TWILIO_AUTH_TOKEN || !signature || !verifyTwilioSignature(fullUrl, payload, signature)) {
 		const err = new Error('invalid signature')
 		err.status = 401
 		throw err
@@ -70,6 +66,7 @@ export function registerWebhookRoutes () {
 			res.end(JSON.stringify({ ok: true }))
 		}
 		const normalized = provider.normalizePayload(payload)
+		normalized.provider = providerName
 		interactions.handlePostInteraction(normalized).catch(err => console.error('post-interaction error:', err))
 		return { ok: true }
 	}, { spec: false })

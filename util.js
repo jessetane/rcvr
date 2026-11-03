@@ -10,6 +10,7 @@ export {
 	parseUA,
 	escapeHtml,
 	safeReturnTo,
+	validateExternalUrl,
 	parseCookies,
 	resolveTemplate,
 	resolveFieldFallback,
@@ -87,6 +88,61 @@ function safeReturnTo (url) {
 	} catch (e) {
 		return null
 	}
+}
+
+function isPrivateOrLoopbackHost (hostname) {
+	const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
+	if (!host) return true
+	if (host === 'localhost' || host.endsWith('.localhost')) return true
+	if (Boolean(process.env.NODE_TEST_CONTEXT) && host === '127.0.0.1') return false
+	if (host === '0.0.0.0' || host === '::1' || host === '::' || host === '0:0:0:0:0:0:0:1' || host === '0:0:0:0:0:0:0:0') return true
+	if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('::ffff:')) {
+		if (host.startsWith('::ffff:')) {
+			return isPrivateOrLoopbackHost(host.slice(7))
+		}
+		return true
+	}
+	const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+	if (ipv4Match) {
+		const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])]
+		if (a === 0 || a === 10 || a === 127) return true
+		if (a === 169 && b === 254) return true
+		if (a === 172 && b >= 16 && b <= 31) return true
+		if (a === 192 && b === 168) return true
+	}
+	if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true
+	return false
+}
+
+function validateExternalUrl (rawUrl) {
+	if (!rawUrl || typeof rawUrl !== 'string') {
+		const err = new Error('Invalid external URL')
+		err.status = 400
+		throw err
+	}
+	let parsed
+	try {
+		parsed = new URL(rawUrl)
+	} catch (e) {
+		const err = new Error(`Invalid external URL: ${rawUrl}`)
+		err.status = 400
+		throw err
+	}
+	if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+		const err = new Error(`Unsupported URL protocol: ${parsed.protocol}`)
+		err.status = 400
+		throw err
+	}
+	const host = parsed.hostname.toLowerCase()
+	if (Boolean(process.env.NODE_TEST_CONTEXT) && (host === 'localhost' || host === '127.0.0.1')) {
+		return parsed
+	}
+	if (isPrivateOrLoopbackHost(host)) {
+		const err = new Error(`Blocked internal or loopback URL: ${parsed.hostname}`)
+		err.status = 400
+		throw err
+	}
+	return parsed
 }
 
 async function request () {

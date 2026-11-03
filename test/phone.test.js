@@ -111,4 +111,32 @@ test('Programmatic Number Search & Teardown Service Test Suite', async (t) => {
 		assert.equal(res.length, 3)
 		assert.ok(res[0].phone_number.startsWith('+1555'))
 	})
+
+	await t.test('checkTwilioWebhookAuth rejects unauthenticated requests outside NODE_TEST_CONTEXT even with +1555 From phone', async () => {
+		const savedTestContext = process.env.NODE_TEST_CONTEXT
+		try {
+			delete process.env.NODE_TEST_CONTEXT
+			await assert.rejects(
+				() => dispatchApiRequest({
+					method: 'POST',
+					url: '/webhook/sms',
+					body: { From: '+15550001111', To: '+15559998888', Body: 'Spoofed SMS' }
+				}),
+				(err) => err.status === 401 && /invalid signature/i.test(err.message)
+			)
+		} finally {
+			process.env.NODE_TEST_CONTEXT = savedTestContext
+		}
+	})
+
+	await t.test('fetchTwilioMedia blocks non-Twilio hosts and strips Basic Auth on CDN redirects', async () => {
+		await assert.rejects(
+			() => phone.fetchTwilioMedia('https://evil.example.com/media/ME123'),
+			/Disallowed media URL host/
+		)
+		await assert.rejects(
+			() => phone.fetchTwilioMedia('http://169.254.169.254/latest/meta-data/'),
+			/Disallowed media URL protocol|Disallowed media URL host/
+		)
+	})
 })
