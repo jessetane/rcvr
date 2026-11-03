@@ -3,7 +3,7 @@ import db from '../db.js'
 import { normalizePhone, startVerify, checkVerify } from '../phone.js'
 import { parseUA, maskIdentifier, getAppName } from '../util.js'
 import { sendMail } from '../email.js'
-import { validateAuthorizeParams, verifyCodeChallenge } from '../oauth.js'
+import { validateAuthorizeParams, verifyCodeChallenge, deriveClientName, registerOAuthClientMetadata } from '../oauth.js'
 import {
 	parseMeta,
 	parseVerifiedIdentities,
@@ -17,7 +17,8 @@ import {
 	getConsentSession,
 	createAuthCode,
 	consumeAuthCode,
-	createToken
+	createToken,
+	refreshOAuthToken
 } from './sessions.js'
 import {
 	verifyEmailChallengeCode,
@@ -47,6 +48,7 @@ export {
 	prepareOAuthAuthorize,
 	approveOAuthConsent,
 	exchangeOAuthToken,
+	registerOAuthClientMetadata,
 	getSession,
 	createSession,
 	listSessions,
@@ -145,18 +147,20 @@ function transitionToOauthConsent (sessionId, userId, verifiedIdentities, return
 	const oauthUrl = new URL(returnTo, 'http://localhost')
 	const query = Object.fromEntries(oauthUrl.searchParams.entries())
 	const consentExpiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString()
+	const clientId = query.client_id || 'mcp_client'
+	const clientName = deriveClientName(clientId, query.client_name)
 	const consentMeta = {
+		client_name: clientName,
 		redirect_uri: query.redirect_uri || null,
 		state: query.state || null,
 		code_challenge: query.code_challenge || null,
 		code_challenge_method: query.code_challenge_method || (query.code_challenge ? 'S256' : null)
 	}
-	const clientId = query.client_id || 'mcp_client'
 	db.prepare(`
 		UPDATE sessions
 		SET user_id = ?, type = 'oauth_consent', name = ?, client_id = ?, verified_identities = ?, meta = ?, expires_at = ?
 		WHERE id = ?
-	`).run(userId, `${clientId} OAuth Consent`, clientId, JSON.stringify(verifiedIdentities), JSON.stringify(consentMeta), consentExpiresAt, sessionId)
+	`).run(userId, `${clientName || clientId} OAuth Consent`, clientId, JSON.stringify(verifiedIdentities), JSON.stringify(consentMeta), consentExpiresAt, sessionId)
 	return sessionId
 }
 
@@ -818,16 +822,19 @@ function prepareOAuthAuthorize (query = {}, session = null) {
 	if (!effectiveUserId) {
 		return { redirect: `/login?return_to=${encodeURIComponent(returnUrl)}` }
 	}
+	const clientId = query.client_id || consent?.clientId || 'mcp_client'
+	const derivedName = deriveClientName(query.client_id || consent?.clientId, query.client_name || consent?.clientName)
 	const consentToken = consent ? consent.id : createConsentSession({
 		userId: effectiveUserId,
-		clientId: query.client_id || 'mcp_client',
+		clientId,
+		clientName: derivedName,
 		redirectUri: query.redirect_uri || null,
 		state: query.state || null,
 		codeChallenge: validation.codeChallenge,
 		codeChallengeMethod: validation.codeChallengeMethod
 	})
 	const user = getUserById(effectiveUserId)
-	const clientName = query.client_id || consent?.clientId || 'AI Assistant / MCP Client'
+	const clientName = derivedName || 'AI Assistant / MCP Client'
 	const signedInUser = user?.display_name ? (user.identifier ? `${user.display_name} (${user.identifier})` : user.display_name) : (user?.identifier || 'User')
 	return {
 		consentToken,
@@ -861,9 +868,11 @@ function approveOAuthConsent (consentToken, sessionUserId = null) {
 		code_challenge: consent.codeChallenge,
 		code_challenge_method: consent.codeChallengeMethod
 	})
+	const clientLabel = consent.clientName || deriveClientName(consent.clientId) || consent.clientId || 'MCP'
 	const code = createAuthCode({
 		userId: consent.userId,
 		clientId: consent.clientId || 'mcp_client',
+		clientName: clientLabel,
 		redirectUri: consent.redirectUri || null,
 		codeChallenge: consent.codeChallenge,
 		codeChallengeMethod: consent.codeChallengeMethod
@@ -879,12 +888,36 @@ function approveOAuthConsent (consentToken, sessionUserId = null) {
 	const mcpToken = createToken({
 		userId: consent.userId,
 		clientId: consent.clientId || 'mcp_client',
-		name: `${consent.clientId || 'MCP'} Session`
+		name: `${clientLabel} Session`,
+		expiresInDays: 365
 	})
 	return { token: mcpToken.token }
 }
 
-function exchangeOAuthToken ({ code, redirect_uri: redirectUri, code_verifier: codeVerifier } = {}) {
+function exchangeOAuthToken ({ grant_type: grantType, code, redirect_uri: redirectUri, code_verifier: codeVerifier, refresh_token: refreshToken } = {}) {
+	const effectiveGrantType = grantType || 'authorization_code'
+	if (effectiveGrantType !== 'authorization_code' && effectiveGrantType !== 'refresh_token') {
+		const err = new Error(`Unsupported grant_type: ${effectiveGrantType}`)
+		err.code = 'unsupported_grant_type'
+		err.status = 400
+		throw err
+	}
+	if (effectiveGrantType === 'refresh_token') {
+		if (!refreshToken) {
+			const err = new Error('Missing refresh_token')
+			err.code = 'invalid_grant'
+			err.status = 400
+			throw err
+		}
+		const refreshed = refreshOAuthToken(refreshToken)
+		if (!refreshed) {
+			const err = new Error('Invalid or expired refresh token')
+			err.code = 'invalid_grant'
+			err.status = 400
+			throw err
+		}
+		return refreshed
+	}
 	if (!code) {
 		const err = new Error('Missing code')
 		err.code = 'invalid_request'
@@ -924,14 +957,19 @@ function exchangeOAuthToken ({ code, redirect_uri: redirectUri, code_verifier: c
 			throw err
 		}
 	}
+	const clientLabel = authCode.client_name || deriveClientName(authCode.client_id) || authCode.client_id || 'MCP'
 	const mcpToken = createToken({
 		userId: authCode.user_id,
 		clientId: authCode.client_id || 'mcp_client',
-		name: `${authCode.client_id || 'MCP'} Session`
+		name: `${clientLabel} Session`,
+		expiresInSeconds: 3600,
+		withRefreshToken: true
 	})
 	return {
 		access_token: mcpToken.token,
+		refresh_token: mcpToken.refresh_token,
 		token_type: 'Bearer',
-		expires_in: 365 * 24 * 60 * 60
+		expires_in: 3600,
+		scope: 'mcp'
 	}
 }

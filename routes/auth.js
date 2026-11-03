@@ -3,7 +3,7 @@ import * as auth from '../api/auth.js'
 import * as account from '../api/account.js'
 import * as sessions from '../api/sessions.js'
 import { parseCookies, getBaseUrl } from '../util.js'
-import { getProtectedResourceMetadata, getAuthServerMetadata } from '../oauth.js'
+import { getProtectedResourceMetadata, getAuthServerMetadata, registerOAuthClientMetadata } from '../oauth.js'
 
 function buildSessionCookie (req, value, maxAgeSeconds) {
 	const secure = getBaseUrl(req).startsWith('https://') ? '; Secure' : ''
@@ -150,6 +150,18 @@ export function registerAuthRoutes () {
 			}
 		}
 	})
+	addRoute('POST', '/oauth/register', async ({ body, res }) => {
+		const registered = registerOAuthClientMetadata(body)
+		if (res) {
+			res.statusCode = 201
+		}
+		return registered
+	}, {
+		capability: 'public',
+		spec: false,
+		summary: 'OAuth dynamic client registration endpoint',
+		description: 'Registers a new OAuth 2.0 client dynamically (RFC 7591).'
+	})
 	addRoute('GET', '/oauth/authorize', async ({ query, session }) => auth.prepareOAuthAuthorize(query, session), {
 		capability: 'public',
 		spec: false,
@@ -162,7 +174,14 @@ export function registerAuthRoutes () {
 		summary: 'OAuth authorization consent endpoint',
 		description: 'Approves OAuth consent and returns authorization code redirect URL or access token.'
 	})
-	addRoute('POST', '/oauth/token', async ({ body }) => auth.exchangeOAuthToken(body), {
+	addRoute('POST', '/oauth/token', async ({ body, res }) => {
+		const tokenRes = auth.exchangeOAuthToken(body)
+		if (res) {
+			res.setHeader('Cache-Control', 'no-store')
+			res.setHeader('Pragma', 'no-cache')
+		}
+		return tokenRes
+	}, {
 		capability: 'public',
 		spec: false,
 		summary: 'OAuth token endpoint',
@@ -183,17 +202,23 @@ export function registerAuthRoutes () {
 		summary: 'OAuth token revocation endpoint',
 		description: 'Revokes a bearer token.'
 	})
-	addRoute('GET', '/.well-known/oauth-protected-resource', async ({ req }) => getProtectedResourceMetadata(getBaseUrl(req)), {
+	addRoute('GET', '/.well-known/oauth-protected-resource/*', async ({ req }) => getProtectedResourceMetadata(getBaseUrl(req)), {
 		capability: 'public',
 		spec: false,
 		summary: 'OAuth protected resource metadata',
 		description: 'Returns RFC 9728 OAuth 2.0 Protected Resource Metadata.'
 	})
-	addRoute('GET', '/.well-known/oauth-authorization-server', async ({ req }) => getAuthServerMetadata(getBaseUrl(req)), {
+	addRoute('GET', '/.well-known/oauth-authorization-server/*', async ({ req }) => getAuthServerMetadata(getBaseUrl(req)), {
 		capability: 'public',
 		spec: false,
 		summary: 'OAuth authorization server metadata',
 		description: 'Returns RFC 8414 OAuth 2.0 Authorization Server Metadata.'
+	})
+	addRoute('GET', '/.well-known/openid-configuration/*', async ({ req }) => getAuthServerMetadata(getBaseUrl(req)), {
+		capability: 'public',
+		spec: false,
+		summary: 'OpenID Connect discovery metadata',
+		description: 'Returns OpenID Connect / RFC 8414 Authorization Server Metadata.'
 	})
 	addRoute('GET', '/api/account', async ({ userId, session }) => account.getAccount(userId, session?.id), {
 		capability: 'account:read',

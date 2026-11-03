@@ -5,12 +5,60 @@ export {
 	generatePkce,
 	verifyCodeChallenge,
 	isAllowedRedirectUri,
+	deriveClientName,
 	validateAuthorizeParams,
 	discoverOAuth,
 	registerOAuthClient,
+	registerOAuthClientMetadata,
 	exchangeOAuthCode,
 	getProtectedResourceMetadata,
 	getAuthServerMetadata
+}
+
+const KNOWN_CLIENT_NAMES = {
+	'antigravity.google': 'Google Antigravity',
+	'claude.ai': 'Claude',
+	'anthropic.com': 'Anthropic',
+	'chatgpt.com': 'ChatGPT',
+	'openai.com': 'OpenAI',
+	'cursor.sh': 'Cursor',
+	'cursor.com': 'Cursor',
+	'windsurf.com': 'Windsurf',
+	'codeium.com': 'Codeium',
+	'vscode.dev': 'VS Code',
+	'github.dev': 'GitHub'
+}
+
+const DISALLOWED_REDIRECT_SCHEMES = new Set([
+	'javascript:',
+	'data:',
+	'vbscript:',
+	'file:',
+	'blob:',
+	'about:'
+])
+
+function deriveClientName (clientId, explicitName = null) {
+	if (explicitName && typeof explicitName === 'string' && explicitName.trim()) {
+		return explicitName.trim()
+	}
+	if (!clientId || typeof clientId !== 'string') return null
+	if (clientId.startsWith('https://')) {
+		let parsed
+		try {
+			parsed = new URL(clientId)
+		} catch {
+			return null
+		}
+		const host = parsed.hostname.toLowerCase()
+		for (const [domain, label] of Object.entries(KNOWN_CLIENT_NAMES)) {
+			if (host === domain || host.endsWith(`.${domain}`)) {
+				return label
+			}
+		}
+		return host
+	}
+	return clientId.trim() || null
 }
 
 function generatePkce () {
@@ -32,23 +80,28 @@ function verifyCodeChallenge (verifier, challenge, method) {
 }
 
 function isAllowedRedirectUri (redirectUri) {
-	if (!redirectUri) return false
+	if (!redirectUri || typeof redirectUri !== 'string') return false
 	let url
 	try {
 		url = new URL(redirectUri)
 	} catch {
 		return false
 	}
-	const envDomains = process.env.ALLOWED_REDIRECT_DOMAINS || 'localhost,127.0.0.1,[::1],chatgpt.com,chat.openai.com,claude.ai,typingmind.com,dify.ai,coze.com,poe.com,mistral.ai,cursor.com,vscode,cursor'
-	const allowedDomains = envDomains.split(',').map(d => d.trim().toLowerCase()).filter(Boolean)
-	const hostname = url.hostname.toLowerCase()
+	if (url.hash) return false
 	const protocol = url.protocol.toLowerCase()
-	if (protocol !== 'http:' && protocol !== 'https:') {
+	if (DISALLOWED_REDIRECT_SCHEMES.has(protocol)) return false
+	const hostname = url.hostname.toLowerCase()
+	if (protocol === 'http:') {
+		return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'
+	}
+	if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === 'antigravity.google' || hostname.endsWith('.antigravity.google')) {
+		return true
+	}
+	const envDomains = process.env.ALLOWED_REDIRECT_DOMAINS || 'localhost,127.0.0.1,[::1],antigravity.google,claude.ai,anthropic.com,chatgpt.com,chat.openai.com,openai.com,cursor.sh,cursor.com,windsurf.com,codeium.com,vscode.dev,github.dev,typingmind.com,dify.ai,coze.com,poe.com,mistral.ai,antigravity,cursor,vscode'
+	const allowedDomains = envDomains.split(',').map(d => d.trim().toLowerCase()).filter(Boolean)
+	if (protocol !== 'https:') {
 		const scheme = protocol.replace(/:$/, '')
 		return allowedDomains.includes(scheme) || allowedDomains.includes(`${scheme}:`)
-	}
-	if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') {
-		return true
 	}
 	return allowedDomains.some(domain => {
 		if (domain.startsWith('*.')) {
@@ -309,6 +362,52 @@ async function exchangeOAuthCode (tokenEndpoint, code, redirectUri, codeVerifier
 	return data.access_token
 }
 
+function registerOAuthClientMetadata (body = {}) {
+	if (!body || typeof body !== 'object' || Array.isArray(body)) {
+		const err = new Error('Invalid client metadata')
+		err.code = 'invalid_client_metadata'
+		err.status = 400
+		throw err
+	}
+	const rawRedirects = body.redirect_uris
+	const redirectUris = Array.isArray(rawRedirects) ? rawRedirects : (rawRedirects ? [rawRedirects] : [])
+	if (redirectUris.length === 0) {
+		const err = new Error('redirect_uris is required')
+		err.code = 'invalid_client_metadata'
+		err.status = 400
+		throw err
+	}
+	for (const uri of redirectUris) {
+		if (!isAllowedRedirectUri(uri)) {
+			const err = new Error(`redirect_uri is not allowed: ${uri}`)
+			err.code = 'invalid_redirect_uri'
+			err.status = 400
+			throw err
+		}
+	}
+	const authMethod = body.token_endpoint_auth_method || 'none'
+	if (!['none', 'client_secret_post', 'client_secret_basic'].includes(authMethod)) {
+		const err = new Error(`Unsupported token_endpoint_auth_method: ${authMethod}`)
+		err.code = 'invalid_client_metadata'
+		err.status = 400
+		throw err
+	}
+	const clientId = body.client_id || `client_${crypto.randomUUID()}`
+	const needsSecret = authMethod === 'client_secret_basic' || authMethod === 'client_secret_post'
+	const clientSecret = body.client_secret || (needsSecret ? `cs_${crypto.randomBytes(24).toString('hex')}` : null)
+	const clientName = deriveClientName(clientId, body.client_name) || 'MCP Client'
+	return {
+		client_id: clientId,
+		client_id_issued_at: Math.floor(Date.now() / 1000),
+		client_name: clientName,
+		redirect_uris: redirectUris,
+		grant_types: body.grant_types || ['authorization_code', 'refresh_token'],
+		response_types: body.response_types || ['code'],
+		token_endpoint_auth_method: authMethod,
+		...(clientSecret ? { client_secret: clientSecret, client_secret_expires_at: 0 } : {})
+	}
+}
+
 function getProtectedResourceMetadata (baseUrl) {
 	const base = (baseUrl || 'http://localhost:8080').replace(/\/+$/, '')
 	return {
@@ -316,7 +415,8 @@ function getProtectedResourceMetadata (baseUrl) {
 		authorization_servers: [base],
 		authorization_endpoint: `${base}/oauth/authorize`,
 		token_endpoint: `${base}/oauth/token`,
-		scopes_supported: []
+		bearer_methods_supported: ['header'],
+		scopes_supported: ['mcp']
 	}
 }
 
@@ -326,12 +426,15 @@ function getAuthServerMetadata (baseUrl) {
 		issuer: base,
 		authorization_endpoint: `${base}/oauth/authorize`,
 		token_endpoint: `${base}/oauth/token`,
+		registration_endpoint: `${base}/oauth/register`,
 		revocation_endpoint: `${base}/oauth/revoke`,
 		response_types_supported: ['code'],
-		grant_types_supported: ['authorization_code'],
-		token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
-		revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+		response_modes_supported: ['query'],
+		grant_types_supported: ['authorization_code', 'refresh_token'],
+		token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+		revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
 		code_challenge_methods_supported: ['S256'],
+		scopes_supported: ['mcp', 'offline_access', 'openid', 'profile', 'email'],
 		client_id_metadata_document_supported: true
 	}
 }

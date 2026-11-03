@@ -105,7 +105,7 @@ function buildBodyJsonSchema (bodySchema) {
 
 export function addRoute (method, path, handler, options = {}) {
 	const paramNames = []
-	const regexStr = '^' + path.replace(/:([a-zA-Z0-9_]+)/g, (_, name) => {
+	const regexStr = '^' + path.replace(/\/\*/g, '(?:\\/.*)?').replace(/:([a-zA-Z0-9_]+)/g, (_, name) => {
 		paramNames.push(name)
 		return '([^\\/]+)'
 	}).replace(/\/$/, '') + '\\/?$'

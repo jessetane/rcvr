@@ -6,37 +6,167 @@ import * as sessions from '../api/sessions.js'
 import * as agents from '../agents.js'
 import * as rest from '../router.js'
 import db, { runMigrations } from '../db.js'
-import { isAllowedRedirectUri, discoverOAuth } from '../oauth.js'
+import { isAllowedRedirectUri, deriveClientName, discoverOAuth } from '../oauth.js'
 import {
-	handleMcp
+	handleMcp,
+	handleHttpRequest
 } from '../http.js'
 
 test('MCP server and OAuth discovery suite', async (t) => {
 	await runMigrations()
 
-	await t.test('isAllowedRedirectUri allows localhost, 127.0.0.1, [::1], and app schemes', () => {
+	await t.test('isAllowedRedirectUri allows localhost, 127.0.0.1, [::1], antigravity, and app schemes while rejecting unsafe URIs', () => {
 		assert.equal(isAllowedRedirectUri('http://localhost:3000/callback'), true)
 		assert.equal(isAllowedRedirectUri('http://localhost:54321/auth'), true)
 		assert.equal(isAllowedRedirectUri('http://127.0.0.1:8000/oauth'), true)
 		assert.equal(isAllowedRedirectUri('http://[::1]:8080/callback'), true)
+		assert.equal(isAllowedRedirectUri('https://localhost:8443/callback'), true)
+		assert.equal(isAllowedRedirectUri('https://antigravity.google/oauth/callback'), true)
+		assert.equal(isAllowedRedirectUri('https://auth.antigravity.google/oauth/callback'), true)
+		assert.equal(isAllowedRedirectUri('antigravity://oauth/callback'), true)
 		assert.equal(isAllowedRedirectUri('cursor://anyserver/auth'), true)
 		assert.equal(isAllowedRedirectUri('vscode://auth/callback'), true)
 		assert.equal(isAllowedRedirectUri('https://chatgpt.com/mcp/oauth'), true)
 		assert.equal(isAllowedRedirectUri('https://claude.ai/oauth/redirect'), true)
+		assert.equal(isAllowedRedirectUri('https://anthropic.com/oauth/callback'), true)
+		assert.equal(isAllowedRedirectUri('https://openai.com/oauth/callback'), true)
+		assert.equal(isAllowedRedirectUri('https://cursor.sh/oauth/callback'), true)
+		assert.equal(isAllowedRedirectUri('https://windsurf.com/oauth/callback'), true)
+		assert.equal(isAllowedRedirectUri('https://codeium.com/oauth/callback'), true)
+		assert.equal(isAllowedRedirectUri('https://vscode.dev/redirect'), true)
+		assert.equal(isAllowedRedirectUri('https://github.dev/redirect'), true)
+		assert.equal(isAllowedRedirectUri('http://claude.ai/oauth/redirect'), false)
+		assert.equal(isAllowedRedirectUri('http://antigravity.google/oauth/callback'), false)
+		assert.equal(isAllowedRedirectUri('javascript:alert(1)'), false)
+		assert.equal(isAllowedRedirectUri('data:text/html,<script>alert(1)</script>'), false)
+		assert.equal(isAllowedRedirectUri('file:///etc/passwd'), false)
+		assert.equal(isAllowedRedirectUri('https://claude.ai/oauth/redirect#fragment'), false)
+		assert.equal(isAllowedRedirectUri('http://127.0.0.1:8000/oauth#frag'), false)
 		assert.equal(isAllowedRedirectUri('https://malicious-site.com/steal'), false)
+		assert.equal(isAllowedRedirectUri(''), false)
+		assert.equal(isAllowedRedirectUri(null), false)
 	})
 
-	await t.test('handleProtectedResourceMetadata returns CORS headers and resource_metadata', async () => {
+	await t.test('deriveClientName resolves known client domains and explicit names', () => {
+		assert.equal(deriveClientName('https://antigravity.google/client-metadata.json'), 'Google Antigravity')
+		assert.equal(deriveClientName('https://app.antigravity.google/oauth/client'), 'Google Antigravity')
+		assert.equal(deriveClientName('https://claude.ai/oauth/client'), 'Claude')
+		assert.equal(deriveClientName('https://chatgpt.com/mcp'), 'ChatGPT')
+		assert.equal(deriveClientName('https://cursor.com/client'), 'Cursor')
+		assert.equal(deriveClientName('https://custom.example.org/client.json'), 'custom.example.org')
+		assert.equal(deriveClientName('https://antigravity.google/client', 'Custom Explicit Name'), 'Custom Explicit Name')
+		assert.equal(deriveClientName('my_custom_client'), 'my_custom_client')
+		assert.equal(deriveClientName(null), null)
+	})
+
+	await t.test('well-known metadata endpoints support root and subpath discovery for RFC 9728, RFC 8414, and OpenID configuration', async () => {
 		const req = { headers: { host: 'app.example.com', 'x-forwarded-proto': 'https' } }
-		const parsed = await rest.dispatchApiRequest({
+		const prmRoot = await rest.dispatchApiRequest({
 			method: 'GET',
 			url: '/.well-known/oauth-protected-resource',
 			req
 		})
-		assert.ok(parsed.resource.includes('/mcp'))
-		assert.ok(Array.isArray(parsed.authorization_servers))
-		assert.ok(parsed.authorization_endpoint.includes('/oauth/authorize'))
-		assert.ok(parsed.token_endpoint.includes('/oauth/token'))
+		assert.equal(prmRoot.resource, 'https://app.example.com/mcp')
+		assert.deepEqual(prmRoot.authorization_servers, ['https://app.example.com'])
+		assert.equal(prmRoot.authorization_endpoint, 'https://app.example.com/oauth/authorize')
+		assert.equal(prmRoot.token_endpoint, 'https://app.example.com/oauth/token')
+		assert.deepEqual(prmRoot.bearer_methods_supported, ['header'])
+		assert.deepEqual(prmRoot.scopes_supported, ['mcp'])
+		const prmSub = await rest.dispatchApiRequest({
+			method: 'GET',
+			url: '/.well-known/oauth-protected-resource/mcp',
+			req
+		})
+		assert.deepEqual(prmSub, prmRoot)
+		const asRoot = await rest.dispatchApiRequest({
+			method: 'GET',
+			url: '/.well-known/oauth-authorization-server',
+			req
+		})
+		assert.equal(asRoot.issuer, 'https://app.example.com')
+		assert.equal(asRoot.authorization_endpoint, 'https://app.example.com/oauth/authorize')
+		assert.equal(asRoot.token_endpoint, 'https://app.example.com/oauth/token')
+		assert.equal(asRoot.registration_endpoint, 'https://app.example.com/oauth/register')
+		assert.equal(asRoot.revocation_endpoint, 'https://app.example.com/oauth/revoke')
+		assert.deepEqual(asRoot.response_types_supported, ['code'])
+		assert.deepEqual(asRoot.response_modes_supported, ['query'])
+		assert.deepEqual(asRoot.grant_types_supported, ['authorization_code', 'refresh_token'])
+		assert.deepEqual(asRoot.token_endpoint_auth_methods_supported, ['none', 'client_secret_post', 'client_secret_basic'])
+		assert.deepEqual(asRoot.revocation_endpoint_auth_methods_supported, ['none', 'client_secret_post', 'client_secret_basic'])
+		assert.deepEqual(asRoot.code_challenge_methods_supported, ['S256'])
+		assert.deepEqual(asRoot.scopes_supported, ['mcp', 'offline_access', 'openid', 'profile', 'email'])
+		assert.equal(asRoot.client_id_metadata_document_supported, true)
+		const asSub = await rest.dispatchApiRequest({
+			method: 'GET',
+			url: '/.well-known/oauth-authorization-server/mcp',
+			req
+		})
+		assert.deepEqual(asSub, asRoot)
+		const oidcRoot = await rest.dispatchApiRequest({
+			method: 'GET',
+			url: '/.well-known/openid-configuration',
+			req
+		})
+		assert.deepEqual(oidcRoot, asRoot)
+		const oidcSub = await rest.dispatchApiRequest({
+			method: 'GET',
+			url: '/.well-known/openid-configuration/mcp',
+			req
+		})
+		assert.deepEqual(oidcSub, asRoot)
+	})
+
+	await t.test('POST /oauth/register supports Dynamic Client Registration and rejects disallowed redirect_uris', async () => {
+		let statusCode = 200
+		const res = {
+			get statusCode () { return statusCode },
+			set statusCode (v) { statusCode = v }
+		}
+		const reg = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/register',
+			body: {
+				client_name: 'Google Antigravity',
+				redirect_uris: ['https://antigravity.google/oauth/callback', 'http://127.0.0.1:43210/callback'],
+				token_endpoint_auth_method: 'none'
+			},
+			res
+		})
+		assert.equal(statusCode, 201)
+		assert.ok(reg.client_id.startsWith('client_'))
+		assert.equal(typeof reg.client_id_issued_at, 'number')
+		assert.equal(reg.client_name, 'Google Antigravity')
+		assert.deepEqual(reg.redirect_uris, ['https://antigravity.google/oauth/callback', 'http://127.0.0.1:43210/callback'])
+		assert.deepEqual(reg.grant_types, ['authorization_code', 'refresh_token'])
+		assert.deepEqual(reg.response_types, ['code'])
+		assert.equal(reg.token_endpoint_auth_method, 'none')
+		assert.equal(reg.client_secret, undefined)
+		const secretReg = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/register',
+			body: {
+				redirect_uris: ['http://localhost:8080/callback'],
+				token_endpoint_auth_method: 'client_secret_post'
+			}
+		})
+		assert.ok(secretReg.client_secret?.startsWith('cs_'))
+		assert.equal(secretReg.client_secret_expires_at, 0)
+		await assert.rejects(
+			() => rest.dispatchApiRequest({
+				method: 'POST',
+				url: '/oauth/register',
+				body: { redirect_uris: [] }
+			}),
+			err => err.status === 400 && err.code === 'invalid_client_metadata'
+		)
+		await assert.rejects(
+			() => rest.dispatchApiRequest({
+				method: 'POST',
+				url: '/oauth/register',
+				body: { redirect_uris: ['https://evil.example.com/callback'] }
+			}),
+			err => err.status === 400 && err.code === 'invalid_redirect_uri'
+		)
 	})
 
 	await t.test('handleMcp returns 401 with WWW-Authenticate header when unauthenticated', async () => {
@@ -143,17 +273,27 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.equal(location.searchParams.get('state'), 'random_state')
 		const code = location.searchParams.get('code')
 		// Exchange code for token via rest.dispatchApiRequest
+		let tokenHeaders = {}
 		const tokenRes = await rest.dispatchApiRequest({
 			method: 'POST',
 			url: '/oauth/token',
 			body: {
+				grant_type: 'authorization_code',
 				code,
 				redirect_uri: 'http://localhost:54321/oauth/callback',
 				code_verifier: codeVerifier
+			},
+			res: {
+				setHeader (k, v) { tokenHeaders[k] = v }
 			}
 		})
 		assert.ok(tokenRes.access_token)
+		assert.ok(tokenRes.refresh_token)
 		assert.equal(tokenRes.token_type, 'Bearer')
+		assert.equal(tokenRes.expires_in, 3600)
+		assert.equal(tokenRes.scope, 'mcp')
+		assert.equal(tokenHeaders['Cache-Control'], 'no-store')
+		assert.equal(tokenHeaders['Pragma'], 'no-cache')
 		// Verify the bearer token authenticates with MCP
 		let mcpStatus
 		let mcpHeaders = {}
@@ -192,6 +332,129 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.ok(prep.consentToken)
 		assert.equal(prep.clientName, 'test_agent')
 		assert.ok(prep.signedInUser)
+		const agPrep = await rest.dispatchApiRequest({
+			method: 'GET',
+			url: '/oauth/authorize?client_id=https%3A%2F%2Fantigravity.google%2Fclient.json&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth%2Fcallback&response_type=code&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256',
+			session: { user_id: user.id }
+		})
+		assert.equal(agPrep.clientName, 'Google Antigravity')
+	})
+
+	await t.test('OAuth refresh_token grant rotates expired access token, preserves stability within 60s window, and supports revocation by access_token or refresh_token', async () => {
+		const phone = `+1555${Math.floor(1000000 + Math.random() * 9000000)}`
+		const challenge = await auth.createChallenge(phone)
+		const verified = await auth.answerChallenge(challenge.session_id, { code: '000000' })
+		const user = verified.user
+		const codeVerifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
+		const codeChallenge = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
+		const consentToken = sessions.createConsentSession({
+			userId: user.id,
+			clientId: 'https://antigravity.google/client',
+			redirectUri: 'https://antigravity.google/oauth/callback',
+			codeChallenge,
+			codeChallengeMethod: 'S256',
+			expiresInSeconds: 60
+		})
+		const consentRes = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/authorize/consent',
+			session: { user_id: user.id },
+			body: { consent_token: consentToken }
+		})
+		const code = new URL(consentRes.redirectUrl).searchParams.get('code')
+		const initialTokens = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/token',
+			body: {
+				grant_type: 'authorization_code',
+				code,
+				redirect_uri: 'https://antigravity.google/oauth/callback',
+				code_verifier: codeVerifier
+			}
+		})
+		assert.ok(initialTokens.access_token)
+		assert.ok(initialTokens.refresh_token)
+		assert.equal(initialTokens.expires_in, 3600)
+		// 1. Refreshing immediately within 60s stability window returns the same access_token
+		const freshRefresh = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/token',
+			body: {
+				grant_type: 'refresh_token',
+				refresh_token: initialTokens.refresh_token
+			}
+		})
+		assert.equal(freshRefresh.access_token, initialTokens.access_token)
+		assert.equal(freshRefresh.refresh_token, initialTokens.refresh_token)
+		// 2. Simulate expired access_token (expired 10 minutes ago)
+		const pastIso = new Date(Date.now() - 10 * 60 * 1000).toISOString()
+		db.prepare(`UPDATE sessions SET expires_at = ? WHERE id = ?`).run(pastIso, initialTokens.access_token)
+		assert.equal(sessions.getToken(initialTokens.access_token), null)
+		// Ensure cleanExpiredSessions does not wipe bearer sessions that have a refresh_token
+		sessions.cleanExpiredSessions()
+		// Refreshing an expired access_token rotates the session primary key (access_token) while keeping refresh_token
+		const rotatedRefresh = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/token',
+			body: {
+				grant_type: 'refresh_token',
+				refresh_token: initialTokens.refresh_token
+			}
+		})
+		assert.notEqual(rotatedRefresh.access_token, initialTokens.access_token)
+		assert.equal(rotatedRefresh.refresh_token, initialTokens.refresh_token)
+		assert.equal(rotatedRefresh.expires_in, 3600)
+		assert.equal(sessions.getToken(initialTokens.access_token), null)
+		assert.ok(sessions.getToken(rotatedRefresh.access_token))
+		// 3. Revoking by refresh_token destroys the session
+		await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/revoke',
+			body: { token: rotatedRefresh.refresh_token }
+		})
+		assert.equal(sessions.getToken(rotatedRefresh.access_token), null)
+		await assert.rejects(
+			() => rest.dispatchApiRequest({
+				method: 'POST',
+				url: '/oauth/token',
+				body: {
+					grant_type: 'refresh_token',
+					refresh_token: rotatedRefresh.refresh_token
+				}
+			}),
+			err => err.status === 400 && err.code === 'invalid_grant'
+		)
+		// 4. Direct browser token copy (no redirect_uri) still issues 365-day long-lived token and revokes by access_token
+		const directConsent = sessions.createConsentSession({
+			userId: user.id,
+			clientId: 'mcp_client'
+		})
+		const directRes = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/authorize/consent',
+			session: { user_id: user.id },
+			body: { consent_token: directConsent }
+		})
+		assert.ok(directRes.token)
+		const directRow = sessions.getToken(directRes.token)
+		assert.ok(directRow)
+		const directTtlDays = (new Date(directRow.expires_at).getTime() - Date.now()) / (24 * 60 * 60 * 1000)
+		assert.ok(directTtlDays > 360)
+		await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/revoke',
+			body: { token: directRes.token }
+		})
+		assert.equal(sessions.getToken(directRes.token), null)
+		// 5. Unsupported grant_type throws 400 unsupported_grant_type
+		await assert.rejects(
+			() => rest.dispatchApiRequest({
+				method: 'POST',
+				url: '/oauth/token',
+				body: { grant_type: 'client_credentials' }
+			}),
+			err => err.status === 400 && err.code === 'unsupported_grant_type'
+		)
 	})
 
 	await t.test('GET /api/auth?token= inspects magic link token details', async () => {

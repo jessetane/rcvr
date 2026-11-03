@@ -19,6 +19,7 @@ export {
 	saveOAuthState,
 	consumeOAuthState,
 	createToken,
+	refreshOAuthToken,
 	getToken,
 	touchToken,
 	revokeToken,
@@ -47,7 +48,7 @@ function parseVerifiedIdentities (json) {
 
 function cleanExpiredSessions () {
 	try {
-		db.prepare(`DELETE FROM sessions WHERE expires_at IS NOT NULL AND datetime(expires_at) < datetime('now')`).run()
+		db.prepare(`DELETE FROM sessions WHERE expires_at IS NOT NULL AND datetime(expires_at) < datetime('now') AND NOT (type = 'bearer' AND json_extract(meta, '$.refresh_token') IS NOT NULL)`).run()
 	} catch (e) {}
 }
 
@@ -198,11 +199,12 @@ function consumeOAuthState (token) {
 	}
 }
 
-function createConsentSession ({ userId, clientId = 'mcp_client', redirectUri = null, state = null, codeChallenge = null, codeChallengeMethod = null, expiresInSeconds = 300 }) {
+function createConsentSession ({ userId, clientId = 'mcp_client', clientName = null, redirectUri = null, state = null, codeChallenge = null, codeChallengeMethod = null, expiresInSeconds = 300 }) {
 	cleanExpiredSessions()
 	const id = crypto.randomBytes(24).toString('base64url')
 	const expiresAt = new Date(Date.now() + (expiresInSeconds * 1000)).toISOString()
 	const meta = JSON.stringify({
+		client_name: clientName,
 		redirect_uri: redirectUri,
 		state,
 		code_challenge: codeChallenge,
@@ -211,7 +213,7 @@ function createConsentSession ({ userId, clientId = 'mcp_client', redirectUri = 
 	db.prepare(`
 		INSERT INTO sessions (id, user_id, type, name, client_id, meta, expires_at)
 		VALUES (?, ?, 'oauth_consent', ?, ?, ?, ?)
-	`).run(id, userId, `${clientId || 'MCP'} OAuth Consent`, clientId, meta, expiresAt)
+	`).run(id, userId, `${clientName || clientId || 'MCP'} OAuth Consent`, clientId, meta, expiresAt)
 	return id
 }
 
@@ -231,6 +233,7 @@ function getConsentSession (token, { consume = false } = {}) {
 		id: row.id,
 		userId: row.user_id,
 		clientId: row.client_id,
+		clientName: meta.client_name || null,
 		redirectUri: meta.redirect_uri || null,
 		state: meta.state || null,
 		codeChallenge: meta.code_challenge || null,
@@ -238,11 +241,12 @@ function getConsentSession (token, { consume = false } = {}) {
 	}
 }
 
-function createAuthCode ({ userId, clientId = 'mcp_client', redirectUri = null, codeChallenge = null, codeChallengeMethod = null, expiresInSeconds = 600 }) {
+function createAuthCode ({ userId, clientId = 'mcp_client', clientName = null, redirectUri = null, codeChallenge = null, codeChallengeMethod = null, expiresInSeconds = 600 }) {
 	cleanExpiredSessions()
 	const code = crypto.randomBytes(32).toString('base64url')
 	const expiresAt = new Date(Date.now() + (expiresInSeconds * 1000)).toISOString()
 	const meta = JSON.stringify({
+		client_name: clientName,
 		redirect_uri: redirectUri,
 		code_challenge: codeChallenge,
 		code_challenge_method: codeChallengeMethod
@@ -250,7 +254,7 @@ function createAuthCode ({ userId, clientId = 'mcp_client', redirectUri = null, 
 	db.prepare(`
 		INSERT INTO sessions (id, user_id, type, name, client_id, meta, expires_at)
 		VALUES (?, ?, 'oauth_code', ?, ?, ?, ?)
-	`).run(code, userId, `${clientId || 'MCP'} OAuth Code`, clientId, meta, expiresAt)
+	`).run(code, userId, `${clientName || clientId || 'MCP'} OAuth Code`, clientId, meta, expiresAt)
 	return code
 }
 
@@ -268,20 +272,67 @@ function consumeAuthCode (code) {
 		code: row.id,
 		user_id: row.user_id,
 		client_id: row.client_id,
+		client_name: meta.client_name || null,
 		redirect_uri: meta.redirect_uri || null,
 		code_challenge: meta.code_challenge || null,
 		code_challenge_method: meta.code_challenge_method || null
 	}
 }
 
-function createToken ({ userId, name = 'MCP Client', clientId = 'mcp_client', expiresInDays = 365 }) {
+function createToken ({ userId, name = 'MCP Client', clientId = 'mcp_client', expiresInSeconds = null, expiresInDays = 365, withRefreshToken = false }) {
 	const token = crypto.randomBytes(32).toString('base64url')
-	const expiresAt = expiresInDays ? new Date(Date.now() + (expiresInDays * 24 * 60 * 60 * 1000)).toISOString() : new Date(Date.now() + 100 * 365 * 24 * 60 * 60 * 1000).toISOString()
+	const ttlSeconds = expiresInSeconds || (withRefreshToken ? 3600 : (expiresInDays ? expiresInDays * 24 * 60 * 60 : 100 * 365 * 24 * 60 * 60))
+	const expiresAt = new Date(Date.now() + (ttlSeconds * 1000)).toISOString()
+	const refreshToken = withRefreshToken ? crypto.randomBytes(32).toString('base64url') : null
+	const meta = refreshToken ? JSON.stringify({ refresh_token: refreshToken }) : '{}'
 	db.prepare(`
-		INSERT INTO sessions (id, user_id, type, name, client_id, expires_at)
-		VALUES (?, ?, 'bearer', ?, ?, ?)
-	`).run(token, userId, name, clientId, expiresAt)
+		INSERT INTO sessions (id, user_id, type, name, client_id, meta, expires_at)
+		VALUES (?, ?, 'bearer', ?, ?, ?, ?)
+	`).run(token, userId, name, clientId, meta, expiresAt)
+	if (withRefreshToken) {
+		return { id: token, token, refresh_token: refreshToken, expires_in: ttlSeconds, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
+	}
 	return { id: token, token, user_id: userId, name, client_id: clientId, expires_at: expiresAt }
+}
+
+function refreshOAuthToken (refreshToken) {
+	if (!refreshToken || typeof refreshToken !== 'string') return null
+	const row = db.prepare(`
+		SELECT * FROM sessions
+		WHERE type = 'bearer' AND json_extract(meta, '$.refresh_token') = ?
+	`).get(refreshToken)
+	if (!row) return null
+	const now = Date.now()
+	const expiresAtMs = row.expires_at ? new Date(row.expires_at).getTime() : 0
+	const isFresh = Boolean(expiresAtMs && (expiresAtMs - now > (3600 - 60) * 1000))
+	if (isFresh) {
+		db.prepare(`
+			UPDATE sessions
+			SET last_active_at = datetime('now')
+			WHERE id = ?
+		`).run(row.id)
+		return {
+			access_token: row.id,
+			refresh_token: refreshToken,
+			token_type: 'Bearer',
+			expires_in: Math.max(1, Math.ceil((expiresAtMs - now) / 1000)),
+			scope: 'mcp'
+		}
+	}
+	const accessToken = crypto.randomBytes(32).toString('base64url')
+	const expiresAt = new Date(now + 3600 * 1000).toISOString()
+	db.prepare(`
+		UPDATE sessions
+		SET id = ?, expires_at = ?, last_active_at = datetime('now')
+		WHERE id = ?
+	`).run(accessToken, expiresAt, row.id)
+	return {
+		access_token: accessToken,
+		refresh_token: refreshToken,
+		token_type: 'Bearer',
+		expires_in: 3600,
+		scope: 'mcp'
+	}
 }
 
 function getToken (tokenStr) {
@@ -300,8 +351,11 @@ function touchToken (tokenStr) {
 }
 
 function revokeToken (tokenStr) {
-	if (!tokenStr) return false
-	const res = db.prepare(`DELETE FROM sessions WHERE id = ? AND type = 'bearer'`).run(tokenStr)
+	if (!tokenStr || typeof tokenStr !== 'string') return false
+	const res = db.prepare(`
+		DELETE FROM sessions
+		WHERE type = 'bearer' AND (id = ? OR json_extract(meta, '$.refresh_token') = ?)
+	`).run(tokenStr, tokenStr)
 	return res.changes > 0
 }
 

@@ -285,7 +285,8 @@ async function handleHttpRequest (req, res) {
 				})
 				return res.end(JSON.stringify(result, null, '\t'))
 			}
-			return send(res, 200, result ?? { ok: true })
+			const status = (typeof res.statusCode === 'number' && res.statusCode !== 200) ? res.statusCode : 200
+			return send(res, status, result ?? { ok: true })
 		} catch (err) {
 			if (res.writableEnded || res.headersSent) return
 			if (!process.env.NODE_TEST_CONTEXT) {
