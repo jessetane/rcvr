@@ -5,7 +5,7 @@ import { VoiceProvider, ElevenLabsProvider, RetellProvider, getProvider } from '
 import { getFormattedRecentHistory } from './interactions.js'
 import { notifyChange } from './events.js'
 import { list as listNotes, formatNotesPrompt } from './api/notes.js'
-import { getUsage, getTools, getMcpServers, getAgentMcpToken, getEscalationTarget, enrichAgentTeam } from './agents.js'
+import { getUsage, getTools, getMcpServers, getAgentMcpToken, getEscalationTarget, enrichAgentTeam, TEST_VOICE_MAX_CALL_SECONDS } from './agents.js'
 
 export {
 	VoiceProvider,
@@ -47,6 +47,7 @@ async function setupOrMigrateAgent (agent, newProviderName, sipConfig) {
 	const mcpServers = agent.mcpServers !== undefined ? agent.mcpServers : (agent.id ? getMcpServers(agent.id) : [])
 	const tools = agent.tools !== undefined ? agent.tools : (agent.id ? await getTools(agent.id) : {})
 	const mcpToken = agent.mcpToken !== undefined ? agent.mcpToken : (agent.id ? getAgentMcpToken(agent.id) : null)
+	const maxCallDurationSeconds = agent.max_call_duration_seconds || (agent.status === 'active' ? 1800 : TEST_VOICE_MAX_CALL_SECONDS)
 	if (currentAgentId && !providerChanged) {
 		try {
 			await newProvider.updateAgent(currentAgentId, {
@@ -54,6 +55,7 @@ async function setupOrMigrateAgent (agent, newProviderName, sipConfig) {
 				mcpServers,
 				tools,
 				mcpToken,
+				max_call_duration_seconds: maxCallDurationSeconds,
 				webhook_url: webhookUrl
 			})
 			if (agent.phone && sipConfig) {
@@ -80,6 +82,7 @@ async function setupOrMigrateAgent (agent, newProviderName, sipConfig) {
 		mcpServers,
 		tools,
 		mcpToken,
+		max_call_duration_seconds: maxCallDurationSeconds,
 		first_message: agent.first_message || 'After hours line, how can I help?',
 		system_prompt: agent.system_prompt || 'You are a helpful after-hours line call operator',
 		webhook_url: webhookUrl
@@ -126,6 +129,12 @@ async function startWebCall (agentId, { callerPhone = null, userId = null } = {}
 	if (!agent) {
 		const err = new Error('agent not found')
 		err.status = 404
+		throw err
+	}
+	const usage = await getUsage(agent, userId)
+	if (usage?.is_test_voice_capped) {
+		const err = new Error('Voice preview limit reached (max 5 calls or 10 minutes). Activate a plan or use text messaging to continue testing.')
+		err.status = 429
 		throw err
 	}
 	const providerName = agent.voice_provider || 'retell'
@@ -236,12 +245,17 @@ async function handleAgentInitiation (agentId, { headers = {}, rawBody = '', pay
 			callerPhone = null
 		}
 	}
-	const isTest = isTestPhone(callerPhone) || isTestPhone(agent.phone)
-	if (!isTest) {
+	const isTest = isTestPhone(callerPhone) || isTestPhone(agent.phone) || agent.status === 'sandbox'
+	const billable = isTest ? 0 : 1
+	const usage = await getUsage(agent)
+	if (isTest) {
+		if (usage?.is_test_voice_capped) {
+			return { status: 429, error: 'Voice preview limit reached' }
+		}
+	} else {
 		if (agent.status !== 'active') {
 			return { status: 403, error: 'Agent is not active' }
 		}
-		const usage = await getUsage(agent)
 		if (usage?.is_capped) {
 			return { status: 403, error: 'Interaction limit reached' }
 		}
@@ -268,10 +282,10 @@ async function handleAgentInitiation (agentId, { headers = {}, rawBody = '', pay
 		initialInteraction = db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(convId)
 		if (!initialInteraction) {
 			initialInteraction = db.prepare(`
-				INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, created_at, updated_at)
-				VALUES (?, ?, ?, 'voice', datetime('now'), datetime('now'))
+				INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
+				VALUES (?, ?, ?, 'voice', ?, datetime('now'), datetime('now'))
 				RETURNING *
-			`).get(convId, agent.id, callerPhone)
+			`).get(convId, agent.id, callerPhone, billable)
 		}
 		notifyChange({ agentId: agent.id, interactionId: initialInteraction?.id })
 	} catch (err) {
@@ -307,6 +321,12 @@ async function handleIncomingVoiceCall (payload = {}) {
 		return '<Response><Say voice="Polly.Joanna">This service is currently unavailable. Please check the number and try again.</Say><Hangup/></Response>'
 	}
 	const isTest = isTestPhone(rawFrom) || isTestPhone(agentPhone)
+	if (isTest) {
+		const usage = await getUsage(agent)
+		if (usage?.is_test_voice_capped) {
+			return '<Response><Say voice="Polly.Joanna">This service is currently unavailable. Please try your call again later.</Say><Hangup/></Response>'
+		}
+	}
 	if (!isTest && agent.status !== 'active') {
 		if (!process.env.NODE_TEST_CONTEXT) {
 			console.log(`[Voice Inbound] Agent ${agent.id} is ${agent.status}. Pausing inbound call operations.`)

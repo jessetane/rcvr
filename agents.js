@@ -52,6 +52,11 @@ export {
 	getUsage,
 	checkUsageAlerts,
 	recordBillableUsage,
+	MAX_SANDBOX_AGENTS,
+	TEST_VOICE_MAX_CALLS,
+	TEST_VOICE_MAX_SECONDS,
+	TEST_VOICE_MAX_CALL_SECONDS,
+	TEST_SMS_MAX_MESSAGES_24H,
 	listMcpServers,
 	addMcpServer,
 	removeMcpServer,
@@ -60,6 +65,12 @@ export {
 	getTools,
 	executeTool
 }
+
+const MAX_SANDBOX_AGENTS = 3
+const TEST_VOICE_MAX_CALLS = 5
+const TEST_VOICE_MAX_SECONDS = 600
+const TEST_VOICE_MAX_CALL_SECONDS = 180
+const TEST_SMS_MAX_MESSAGES_24H = 100
 
 function buildSipConfig (providerName) {
 	const envPrefix = (providerName || 'retell').toUpperCase()
@@ -125,10 +136,25 @@ function list (userId) {
 		FROM agents a
 		JOIN agent_team at ON a.id = at.agent_id
 		WHERE at.user_id = ?
+			AND NOT (a.status = 'canceled' AND a.phone IS NULL)
 	`).all(userId)
 }
 
 async function create (body = {}, userId = null) {
+	if (userId) {
+		const sandboxCount = db.prepare(`
+			SELECT COUNT(*) as count
+			FROM agents a
+			JOIN agent_team at ON a.id = at.agent_id
+			WHERE at.user_id = ? AND at.role = 'admin'
+				AND (a.status = 'sandbox' OR (a.status = 'canceled' AND a.phone IS NULL AND datetime(a.created_at) >= datetime('now', '-30 days')))
+		`).get(userId)?.count || 0
+		if (sandboxCount >= MAX_SANDBOX_AGENTS) {
+			const err = new Error(`Maximum of ${MAX_SANDBOX_AGENTS} sandbox agents reached. Activate or remove an existing sandbox agent to create another.`)
+			err.status = 429
+			throw err
+		}
+	}
 	const templateId = body.template || body.template_id || undefined
 	const templated = applyTemplate(body, templateId)
 	const name = (templated.name || '').trim() || 'New Agent'
@@ -434,16 +460,24 @@ async function updateMember (agentId, targetUserId, data = {}, requestingUserId 
 		`).run(on_call === undefined ? null : (on_call ? 1 : 0), display_name, email, phone, description, agentId, targetUserId)
 	} else {
 		if (role && role !== 'admin') {
-			const adminCount = db.prepare(`
-				SELECT COUNT(*) as count FROM agent_team WHERE agent_id = ? AND role = 'admin'
-			`).get(agentId).count
 			const targetRole = db.prepare(`
 				SELECT role FROM agent_team WHERE agent_id = ? AND user_id = ?
 			`).get(agentId, targetUserId)?.role
-			if (adminCount === 1 && targetRole === 'admin') {
-				const err = new Error('cannot demote the last administrator')
-				err.status = 400
-				throw err
+			if (targetRole === 'admin') {
+				const agent = db.prepare('SELECT status FROM agents WHERE id = ?').get(agentId)
+				if (!agent || agent.status !== 'active') {
+					const err = new Error('cannot demote administrator on an inactive or sandbox agent')
+					err.status = 400
+					throw err
+				}
+				const adminCount = db.prepare(`
+					SELECT COUNT(*) as count FROM agent_team WHERE agent_id = ? AND role = 'admin'
+				`).get(agentId).count
+				if (adminCount === 1) {
+					const err = new Error('cannot demote the last administrator')
+					err.status = 400
+					throw err
+				}
 			}
 		}
 		db.prepare(`
@@ -483,6 +517,12 @@ function removeMember (agentId, targetUserId, requestingUserId = null) {
 		SELECT role FROM agent_team WHERE agent_id = ? AND user_id = ?
 	`).get(agentId, targetUserId)?.role
 	if (targetRole === 'admin') {
+		const agent = db.prepare('SELECT status FROM agents WHERE id = ?').get(agentId)
+		if (!agent || agent.status !== 'active') {
+			const err = new Error('cannot remove administrator from an inactive or sandbox agent')
+			err.status = 400
+			throw err
+		}
 		const adminCount = db.prepare(`
 			SELECT COUNT(*) as count FROM agent_team WHERE agent_id = ? AND role = 'admin'
 		`).get(agentId).count
@@ -505,6 +545,34 @@ async function remove (agentId, requestingUserId = null) {
 		const err = new Error('agent not found')
 		err.status = 404
 		throw err
+	}
+	if (agent.status === 'sandbox' && !agent.phone && !agent.stripe_subscription_id) {
+		if (agent.voice_agent_id && agent.voice_provider) {
+			try {
+				const provider = getProvider(agent.voice_provider)
+				if (process.env[provider.apiKeyEnvName]) {
+					await provider.deleteAgent(agent.voice_agent_id, agent)
+				}
+			} catch (err) {
+				if (!process.env.NODE_TEST_CONTEXT) {
+					console.warn(`[Delete] Warning: Failed to delete remote sandbox voice agent: ${err.message}`)
+				}
+			}
+		}
+		const hasInteractions = db.prepare('SELECT 1 FROM interactions WHERE agent_id = ? LIMIT 1').get(agentId)
+		if (!hasInteractions) {
+			db.prepare('DELETE FROM agent_team WHERE agent_id = ?').run(agentId)
+			db.prepare('DELETE FROM agents WHERE id = ?').run(agentId)
+			return true
+		}
+		db.prepare(`
+			UPDATE agents
+			SET status = 'canceled',
+				voice_agent_id = NULL,
+				updated_at = datetime('now')
+			WHERE id = ?
+		`).run(agentId)
+		return true
 	}
 	if (agent.stripe_subscription_id) {
 		try {
@@ -795,6 +863,7 @@ async function activateAgent (agentId, { phone = null, plan = null, allowOverage
 	} catch (e) {}
 	const updatedAgent = enrichAgentTeam({
 		...agent,
+		status: 'active',
 		phone: provisionedPhone,
 		twilio_phone_sid: twilioPhoneSid,
 		voice_settings: parsedVoiceSettings
@@ -940,6 +1009,75 @@ async function getUsage (agentIdOrAgent, requestingUserId = null) {
 	const percent = included > 0 ? (count / included) : 1
 	const isCapped = count >= included && Number(agent.allow_overages) === 0
 	const billingInfo = await getBillingAccountInfo(agent, requestingUserId)
+	let testVoiceCalls = 0
+	let testVoiceSeconds = 0
+	let testSmsMessages = 0
+	const durationExpr = `COALESCE(duration_seconds, MIN(${TEST_VOICE_MAX_CALL_SECONDS}, MAX(0, CAST(strftime('%s', 'now') - strftime('%s', created_at) AS INTEGER))))`
+	if (agent.status === 'active') {
+		if (periodStart) {
+			const voiceRow = db.prepare(`
+				SELECT COUNT(*) as calls, COALESCE(SUM(${durationExpr}), 0) as seconds
+				FROM interactions
+				WHERE agent_id = ? AND billable = 0 AND channel = 'voice' AND created_at >= ?
+			`).get(agent.id, periodStart)
+			testVoiceCalls = voiceRow?.calls || 0
+			testVoiceSeconds = voiceRow?.seconds || 0
+		} else {
+			const voiceRow = db.prepare(`
+				SELECT COUNT(*) as calls, COALESCE(SUM(${durationExpr}), 0) as seconds
+				FROM interactions
+				WHERE agent_id = ? AND billable = 0 AND channel = 'voice' AND created_at >= datetime('now', '-30 days')
+			`).get(agent.id)
+			testVoiceCalls = voiceRow?.calls || 0
+			testVoiceSeconds = voiceRow?.seconds || 0
+		}
+		const smsRow = db.prepare(`
+			SELECT COUNT(*) as messages
+			FROM interaction_messages im
+			JOIN interactions i ON im.interaction_id = i.id
+			WHERE i.agent_id = ? AND i.billable = 0 AND im.channel = 'sms' AND im.role = 'user' AND datetime(im.created_at) >= datetime('now', '-1 day')
+		`).get(agent.id)
+		testSmsMessages = smsRow?.messages || 0
+	} else {
+		const userIdSet = new Set()
+		if (requestingUserId) userIdSet.add(requestingUserId)
+		const teamUsers = db.prepare(`
+			SELECT user_id FROM agent_team WHERE agent_id = ? AND role = 'admin'
+		`).all(agent.id)
+		for (const row of teamUsers) {
+			if (row.user_id) userIdSet.add(row.user_id)
+		}
+		const targetAgentIds = new Set([agent.id])
+		if (userIdSet.size > 0) {
+			const placeholders = Array.from(userIdSet).map(() => '?').join(', ')
+			const nonActiveRows = db.prepare(`
+				SELECT DISTINCT a.id
+				FROM agents a
+				JOIN agent_team at ON a.id = at.agent_id
+				WHERE at.user_id IN (${placeholders}) AND at.role = 'admin' AND a.status != 'active'
+			`).all(...userIdSet)
+			for (const row of nonActiveRows) {
+				targetAgentIds.add(row.id)
+			}
+		}
+		const agentPlaceholders = Array.from(targetAgentIds).map(() => '?').join(', ')
+		const voiceRow = db.prepare(`
+			SELECT COUNT(*) as calls, COALESCE(SUM(${durationExpr}), 0) as seconds
+			FROM interactions
+			WHERE agent_id IN (${agentPlaceholders}) AND billable = 0 AND channel = 'voice' AND created_at >= datetime('now', '-30 days')
+		`).get(...targetAgentIds)
+		testVoiceCalls = voiceRow?.calls || 0
+		testVoiceSeconds = voiceRow?.seconds || 0
+		const smsRow = db.prepare(`
+			SELECT COUNT(*) as messages
+			FROM interaction_messages im
+			JOIN interactions i ON im.interaction_id = i.id
+			WHERE i.agent_id IN (${agentPlaceholders}) AND i.billable = 0 AND im.channel = 'sms' AND im.role = 'user' AND datetime(im.created_at) >= datetime('now', '-1 day')
+		`).get(...targetAgentIds)
+		testSmsMessages = smsRow?.messages || 0
+	}
+	const isTestVoiceCapped = testVoiceCalls >= TEST_VOICE_MAX_CALLS || testVoiceSeconds >= TEST_VOICE_MAX_SECONDS
+	const isTestSmsCapped = testSmsMessages >= TEST_SMS_MAX_MESSAGES_24H
 	return {
 		agent_id: agent.id,
 		plan: agent.plan || 'starter',
@@ -949,6 +1087,15 @@ async function getUsage (agentIdOrAgent, requestingUserId = null) {
 		billable_interactions: count,
 		percent,
 		is_capped: isCapped,
+		test_voice_calls: testVoiceCalls,
+		test_voice_max_calls: TEST_VOICE_MAX_CALLS,
+		test_voice_seconds: testVoiceSeconds,
+		test_voice_max_seconds: TEST_VOICE_MAX_SECONDS,
+		test_voice_max_call_seconds: TEST_VOICE_MAX_CALL_SECONDS,
+		is_test_voice_capped: isTestVoiceCapped,
+		test_sms_messages: testSmsMessages,
+		test_sms_max_messages: TEST_SMS_MAX_MESSAGES_24H,
+		is_test_sms_capped: isTestSmsCapped,
 		period_start: periodStart,
 		period_end: agent.period_end || null,
 		last_alert: agent.last_alert !== null && agent.last_alert !== undefined ? Number(agent.last_alert) : null,

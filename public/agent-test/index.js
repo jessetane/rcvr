@@ -16,6 +16,7 @@ const ALLOWED_TYPES = new Set([
 ])
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024
+const MAX_CALL_SECONDS = 180
 
 function computeTestCallerPhone (userId, agentId, offset = 0) {
 	const base = userId ? `${userId}:${agentId}` : String(agentId || 'test')
@@ -244,7 +245,7 @@ class AgentTest extends HTMLElement {
 			} else if (data.provider === 'elevenlabs' && data.signed_url && !data.mock) {
 				await this.connectElevenLabsWs(data.signed_url, data.dynamic_variables)
 			}
-			state.data.invalidate([`interactions/${agentId}`])
+			state.data.invalidate([`interactions/${agentId}`, `usage/${agentId}`])
 			callBtn.disabled = false
 			callBtn.textContent = 'End'
 			callBtn.classList.remove('positive')
@@ -390,7 +391,7 @@ class AgentTest extends HTMLElement {
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ duration_seconds: durationSeconds })
 			}).then(() => {
-				state.data.invalidate([`interactions/${activeAgentId}`, `interaction/${activeAgentId}/${activeVoiceId}`])
+				state.data.invalidate([`interactions/${activeAgentId}`, `interaction/${activeAgentId}/${activeVoiceId}`, `usage/${activeAgentId}`])
 			}).catch(() => {})
 		}
 		if (this.timerInterval) {
@@ -475,6 +476,9 @@ class AgentTest extends HTMLElement {
 			const mins = String(Math.floor(seconds / 60)).padStart(2, '0')
 			const secs = String(seconds % 60).padStart(2, '0')
 			if (timerEl) timerEl.textContent = `${mins}:${secs}`
+			if (seconds >= MAX_CALL_SECONDS) {
+				this.stopVoiceCall()
+			}
 		}, 1000)
 	}
 
@@ -557,7 +561,7 @@ class AgentTest extends HTMLElement {
 			})
 			const data = await res.json()
 			if (data.caller_phone) this.testCallerPhone = data.caller_phone
-			const keysToInvalidate = [`interactions/${agentId}`]
+			const keysToInvalidate = [`interactions/${agentId}`, `usage/${agentId}`]
 			if (data.interaction_id) keysToInvalidate.push(`interaction/${agentId}/${data.interaction_id}`)
 			state.data.invalidate(keysToInvalidate)
 			if (statusEl) statusEl.textContent = data.in_call ? 'Delivered to active call' : 'Sent'

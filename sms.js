@@ -9,7 +9,7 @@ import { summarizeInteraction, getFormattedRecentHistory, getActiveVoiceInteract
 import { sendSms as twilioSendSms, bridgeCall, normalizePhone, fetchTwilioMedia, generateTestPhone, isTestPhone } from './phone.js'
 import { notifyChange } from './events.js'
 import { list as listNotes, formatNotesPrompt } from './api/notes.js'
-import { getTools, executeTool, getUsage, formatAgentTeamPrompt, getEscalationTarget, recordBillableUsage } from './agents.js'
+import { getTools, executeTool, getUsage, formatAgentTeamPrompt, getEscalationTarget, recordBillableUsage, TEST_SMS_MAX_MESSAGES_24H } from './agents.js'
 
 export {
 	sendSms,
@@ -28,6 +28,7 @@ const SMS_SESSION_TTL_SECONDS = Number(process.env.SMS_SESSION_TTL_SECONDS) || (
 const SMS_DEBOUNCE_MS = Number(process.env.SMS_DEBOUNCE_MS) || 2000
 const SMS_SUMMARY_DEBOUNCE_MS = Number(process.env.SMS_SUMMARY_DEBOUNCE_MS) || 5000
 const SMS_MAX_ITERATIONS = Number(process.env.SMS_MAX_ITERATIONS) || 15
+const MAX_MEDIA_ATTACHMENTS = 5
 
 const debounceQueue = new Map()
 const summaryDebounceQueue = new Map()
@@ -166,6 +167,14 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 	if ((!rawFrom && !rawAgentId) || (!rawTo && !rawAgentId) || (!body && numMedia === 0)) {
 		return { ok: false, error: 'missing_fields' }
 	}
+	if (numMedia > MAX_MEDIA_ATTACHMENTS) {
+		return {
+			ok: false,
+			error: 'too_many_attachments',
+			status: 400,
+			message: `Maximum of ${MAX_MEDIA_ATTACHMENTS} media attachments per message.`
+		}
+	}
 	for (const item of inlineMedia) {
 		const mime = (item?.content_type || item?.mimeType || item?.type || '').split(';')[0].trim().toLowerCase()
 		if (!getExtensionFromMime(mime)) {
@@ -215,7 +224,18 @@ async function handleInboundSms (data, { waitForReply = false } = {}) {
 	}
 	const isTestSession = Boolean(rawAgentId) || isTestPhone(callerPhone) || isTestPhone(agentPhone)
 	const billable = isTestSession ? 0 : 1
-	if (!isTestSession) {
+	if (isTestSession) {
+		const turnMessageCount = numMedia + (body ? 1 : 0)
+		const usage = await getUsage(agent, rawUserId)
+		if (usage?.is_test_sms_capped || (usage?.test_sms_messages || 0) + turnMessageCount > TEST_SMS_MAX_MESSAGES_24H) {
+			return {
+				ok: false,
+				error: 'test_sms_cap_reached',
+				status: 429,
+				message: 'Daily text preview limit reached (100 messages / 24h).'
+			}
+		}
+	} else {
 		if (agent.status !== 'active') {
 			if (!process.env.NODE_TEST_CONTEXT) {
 				console.log(`[SMS] Agent ${agent.id} is ${agent.status}. Pausing inbound SMS operations.`)

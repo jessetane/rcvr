@@ -338,6 +338,9 @@ class RetellProvider extends VoiceProvider {
 			}
 		}
 		this.applyVoiceConfig(agentBody, options)
+		if (options.max_call_duration_seconds) {
+			agentBody.max_call_duration_ms = options.max_call_duration_seconds * 1000
+		}
 		if (options.webhook_url) {
 			agentBody.webhook_url = options.webhook_url
 			agentBody.webhook_events = ['call_analyzed']
@@ -365,6 +368,9 @@ class RetellProvider extends VoiceProvider {
 		const agentBody = {}
 		if (config.name) agentBody.agent_name = config.name
 		this.applyVoiceConfig(agentBody, config)
+		if (config.max_call_duration_seconds) {
+			agentBody.max_call_duration_ms = config.max_call_duration_seconds * 1000
+		}
 		if (config.webhook_url) {
 			agentBody.webhook_url = config.webhook_url
 			agentBody.webhook_events = ['call_analyzed']

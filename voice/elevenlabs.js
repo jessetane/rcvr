@@ -480,6 +480,9 @@ class ElevenLabsProvider extends VoiceProvider {
 		}
 		const tts = this.buildTtsConfig(options)
 		if (tts) body.conversation_config.tts = tts
+		if (options.max_call_duration_seconds) {
+			body.conversation_config.conversation = { max_duration_seconds: options.max_call_duration_seconds }
+		}
 		await this.applyWebhookConfig(options.webhook_url, body, options)
 		const data = await this.apiRequest('https://api.elevenlabs.io/v1/convai/agents/create', 'POST', body)
 		return data.agent_id
@@ -510,6 +513,9 @@ class ElevenLabsProvider extends VoiceProvider {
 		}
 		const tts = this.buildTtsConfig(config)
 		if (tts) body.conversation_config.tts = tts
+		if (config.max_call_duration_seconds) {
+			body.conversation_config.conversation = { max_duration_seconds: config.max_call_duration_seconds }
+		}
 		await this.applyWebhookConfig(config.webhook_url, body, config)
 		await this.apiRequest(`https://api.elevenlabs.io/v1/convai/agents/${agentId}`, 'PATCH', body)
 	}
