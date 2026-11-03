@@ -21,10 +21,6 @@ x-interaction-detail .detail-actions {
 	align-items: center;
 }
 
-x-interaction-detail .detail-actions #delete {
-	margin-left: auto;
-}
-
 x-interaction-detail #dynamic-rows {
 	display: flex;
 	flex-wrap: wrap;

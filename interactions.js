@@ -4,7 +4,7 @@ import { parseDate } from './util.js'
 import { normalizePhone, isTestPhone } from './phone.js'
 import { getProvider } from './voice.js'
 import { notifyChange } from './events.js'
-import { recordBillableUsage } from './agents.js'
+import { recordBillableUsage, TEST_VOICE_MAX_CALL_SECONDS } from './agents.js'
 import * as sms from './sms.js'
 
 export {
@@ -12,7 +12,6 @@ export {
 	search,
 	get,
 	update,
-	remove,
 	listRecent,
 	listActiveSms,
 	searchInteractions,
@@ -128,8 +127,19 @@ function update (agentId, interactionId, data = {}, userId = null) {
 		values.push(JSON.stringify(data.extracted_data))
 	}
 	if (data.duration_seconds !== undefined) {
+		const existing = db.prepare(`
+			SELECT created_at, duration_seconds
+			FROM interactions
+			WHERE id = ? AND agent_id = ?
+		`).get(interactionId, agentId)
+		const requested = data.duration_seconds === null ? 0 : Math.max(0, Math.round(Number(data.duration_seconds) || 0))
+		const parsedStart = existing?.created_at ? parseDate(existing.created_at) : null
+		const elapsed = parsedStart && !isNaN(parsedStart.getTime())
+			? Math.max(1, Math.round((Date.now() - parsedStart.getTime()) / 1000))
+			: 0
+		const effectiveDuration = Math.max(existing?.duration_seconds || 0, Math.min(elapsed, TEST_VOICE_MAX_CALL_SECONDS), requested)
 		updates.push('duration_seconds = ?')
-		values.push(data.duration_seconds === null ? null : Math.max(0, Math.round(Number(data.duration_seconds) || 0)))
+		values.push(effectiveDuration)
 	}
 	if (data.termination_reason !== undefined) {
 		updates.push('termination_reason = ?')
@@ -149,14 +159,6 @@ function update (agentId, interactionId, data = {}, userId = null) {
 				console.log(`[Interaction] Interaction ${interactionId} ${data.resolved ? 'resolved' : 'unresolved'} in agent ${agentId}${userId ? ` by user ${userId}` : ''}`)
 			}
 		}
-	}
-	return true
-}
-
-function remove (agentId, interactionId, userId = null) {
-	db.prepare(`DELETE FROM interactions WHERE id = ? AND agent_id = ?`).run(interactionId, agentId)
-	if (!process.env.NODE_TEST_CONTEXT) {
-		console.log(`[Interaction] Interaction ${interactionId} deleted from agent ${agentId}${userId ? ` by user ${userId}` : ''}`)
 	}
 	return true
 }

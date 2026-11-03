@@ -28,7 +28,6 @@ class InteractionDetail extends HTMLElement {
 					<select id="claim-select" class="small"></select>
 					<button id="resolve-toggle" class="small hidden"></button>
 					<button id="nudge" class="small hidden">Nudge</button>
-					<button id="delete" class="small negative">Delete</button>
 				</div>
 			</div>
 			<div id="detail-rows" class="column">
@@ -84,10 +83,6 @@ class InteractionDetail extends HTMLElement {
 			const internal_notes = this.querySelector('#internal-notes').value
 			await this.patchInteraction({ internal_notes }, 'PATCH', 'Saving notes')
 		}
-		this.querySelector('#delete').onclick = async () => {
-			if (!confirm('Are you sure you want to delete this interaction?')) return
-			await this.patchInteraction(null, 'DELETE')
-		}
 		this.addEventListener('edit-field', (e) => {
 			const { key, schema, value } = e.detail
 			this.editField(key, schema, value)
@@ -122,7 +117,7 @@ class InteractionDetail extends HTMLElement {
 	async patchInteraction (updates, method = 'PATCH', label) {
 		const agentId = this.currentAgentId
 		const interactionId = this.currentInteractionId
-		if (!label) label = method === 'DELETE' ? 'Deleting interaction' : 'Updating interaction'
+		if (!label) label = 'Updating interaction'
 		const ok = await state.task(label, async () => {
 			await request(`/api/agents/${agentId}/interactions/${interactionId}`, {
 				method,
@@ -131,15 +126,8 @@ class InteractionDetail extends HTMLElement {
 			return true
 		})
 		if (!ok) return
-		const interactionKey = `interaction/${agentId}/${interactionId}`
 		const interactionsKey = `interactions/${agentId}`
 		state.data.invalidate([interactionsKey])
-		if (method === 'DELETE') {
-			state.removeEventListener('change', this.render)
-			state.data.unwatchSource(interactionKey)
-			this.dispatchEvent(new Event('delete'))
-			return
-		}
 		Object.assign(this.interaction?.value || {}, updates)
 		this.dispatchEvent(new Event('change'))
 		this.render()
