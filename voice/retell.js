@@ -497,7 +497,7 @@ class RetellProvider extends VoiceProvider {
 		if (options.dynamic_variables) {
 			body.retell_llm_dynamic_variables = options.dynamic_variables
 		}
-		const data = await this.apiRequest('https://api.retellai.com/v2/create-web-call', 'POST', body)
+		const data = await this.apiRequest('https://api.retellai.com/v3/create-web-call', 'POST', body)
 		return {
 			provider: 'retell',
 			call_id: data.call_id,
