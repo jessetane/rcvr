@@ -112,6 +112,15 @@ test('Usage Enforcement & Short-Call Shield Test Suite', async (t) => {
 		assert.equal(usage.allow_overages, false)
 		assert.equal(usage.is_capped, false)
 		assert.equal(usage.percent, 3 / 15)
+		assert.equal(usage.test_voice_calls, 2)
+		assert.equal(usage.test_voice_max_calls, 5)
+		assert.equal(usage.test_voice_seconds, 0)
+		assert.equal(usage.test_voice_max_seconds, 600)
+		assert.equal(usage.test_voice_max_call_seconds, 180)
+		assert.equal(usage.is_test_voice_capped, false)
+		assert.equal(usage.test_sms_messages, 0)
+		assert.equal(usage.test_sms_max_messages, 100)
+		assert.equal(usage.is_test_sms_capped, false)
 
 		// Test REST endpoint
 		const res = await dispatchApiRequest({

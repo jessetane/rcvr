@@ -240,4 +240,252 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		assert.equal((historyText.match(/<\/interaction_history>/g) || []).length, 1)
 		assert.ok(historyText.includes('[interaction_history]'))
 	})
+
+	await t.test('sandbox agent creation limit (MAX_SANDBOX_AGENTS = 3 per user) rejects 4th sandbox agent and allows creation once activated', async () => {
+		const testUserId = 'test_user_sandbox_cap_' + Math.random().toString(36).slice(2, 8)
+		const testSessionId = 'test_sess_sandbox_cap_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Sandbox Cap Tester')`).run(testUserId)
+		db.prepare(`INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))`).run(testSessionId, testUserId)
+		const a1 = await agents.create({ name: 'Sandbox 1' }, testUserId)
+		const a2 = await agents.create({ name: 'Sandbox 2' }, testUserId)
+		const a3 = await agents.create({ name: 'Sandbox 3' }, testUserId)
+		assert.ok(a1.id && a2.id && a3.id)
+		await assert.rejects(
+			() => dispatchApiRequest({
+				method: 'POST',
+				url: '/api/agents',
+				session: { id: testSessionId, user_id: testUserId },
+				userId: testUserId,
+				body: { name: 'Sandbox 4' }
+			}),
+			(err) => err.status === 429 && /Maximum of 3 sandbox agents reached/i.test(err.message)
+		)
+		await agents.activateAgent(a1.id, { phone: '+16172029901', plan: 'starter' })
+		const a4 = await dispatchApiRequest({
+			method: 'POST',
+			url: '/api/agents',
+			session: { id: testSessionId, user_id: testUserId },
+			userId: testUserId,
+			body: { name: 'Sandbox 4 After Activate' }
+		})
+		assert.ok(a4.id)
+		assert.equal(a4.status, 'sandbox')
+	})
+
+	await t.test('voice preview cap enforces max 5 calls or 600s across a user sandbox agents and resets on activation', async () => {
+		const testUserId = 'test_user_voice_cap_' + Math.random().toString(36).slice(2, 8)
+		const testSessionId = 'test_sess_voice_cap_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Voice Cap Tester')`).run(testUserId)
+		db.prepare(`INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))`).run(testSessionId, testUserId)
+		const sb1 = await agents.create({ name: 'Voice Cap Sandbox 1' }, testUserId)
+		const sb2 = await agents.create({ name: 'Voice Cap Sandbox 2' }, testUserId)
+		for (let i = 1; i <= 3; i++) {
+			const callRes = await voice.startWebCall(sb1.id, { userId: testUserId })
+			db.prepare(`UPDATE interactions SET duration_seconds = 60 WHERE id = ?`).run(callRes.interaction_id)
+		}
+		for (let i = 1; i <= 2; i++) {
+			const callRes = await voice.startWebCall(sb2.id, { userId: testUserId })
+			db.prepare(`UPDATE interactions SET duration_seconds = 60 WHERE id = ?`).run(callRes.interaction_id)
+		}
+		const usage1 = await agents.getUsage(sb1.id, testUserId)
+		assert.equal(usage1.test_voice_calls, 5)
+		assert.equal(usage1.test_voice_max_calls, 5)
+		assert.equal(usage1.test_voice_seconds, 300)
+		assert.equal(usage1.test_voice_max_seconds, 600)
+		assert.equal(usage1.test_voice_max_call_seconds, 180)
+		assert.equal(usage1.is_test_voice_capped, true)
+		await assert.rejects(
+			() => dispatchApiRequest({
+				method: 'POST',
+				url: `/api/agents/${sb2.id}/interactions`,
+				session: { id: testSessionId, user_id: testUserId },
+				userId: testUserId,
+				body: { channel: 'voice' }
+			}),
+			(err) => err.status === 429 && /Voice preview limit reached/i.test(err.message)
+		)
+		db.prepare(`UPDATE agents SET phone = '+15550001122' WHERE id = ?`).run(sb1.id)
+		const twiml = await voice.handleIncomingVoiceCall({ To: '+15550001122', From: '+15559990000' })
+		assert.ok(twiml.includes('<Hangup/>'))
+		assert.ok(!twiml.includes('<Dial>'))
+		const initRes = await voice.handleAgentInitiation(sb1.id, {
+			headers: { 'x-retell-signature': 'mock' },
+			payload: { caller_phone: '+15559990000' }
+		})
+		assert.equal(initRes.status, 429)
+		const durUserId = 'test_user_dur_cap_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Duration Cap Tester')`).run(durUserId)
+		const sbDur = await agents.create({ name: 'Duration Cap Sandbox' }, durUserId)
+		const c1 = await voice.startWebCall(sbDur.id, { userId: durUserId })
+		db.prepare(`UPDATE interactions SET duration_seconds = 600 WHERE id = ?`).run(c1.interaction_id)
+		const durUsage = await agents.getUsage(sbDur.id, durUserId)
+		assert.equal(durUsage.test_voice_calls, 1)
+		assert.equal(durUsage.test_voice_seconds, 600)
+		assert.equal(durUsage.is_test_voice_capped, true)
+		await assert.rejects(
+			() => voice.startWebCall(sbDur.id, { userId: durUserId }),
+			(err) => err.status === 429
+		)
+	})
+
+	await t.test('SMS preview cap enforces max 100 user test SMS messages per 24h across sandbox agents', async () => {
+		const testUserId = 'test_user_sms_cap_' + Math.random().toString(36).slice(2, 8)
+		const testSessionId = 'test_sess_sms_cap_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'SMS Cap Tester')`).run(testUserId)
+		db.prepare(`INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))`).run(testSessionId, testUserId)
+		const sb1 = await agents.create({ name: 'SMS Cap Sandbox 1' }, testUserId)
+		const sb2 = await agents.create({ name: 'SMS Cap Sandbox 2' }, testUserId)
+		const inter1 = db.prepare(`
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
+			VALUES (?, ?, '+15551110001', 'sms', 0, datetime('now'), datetime('now'))
+			RETURNING id
+		`).get(`sms_cap_conv1_${Date.now()}`, sb1.id)
+		const inter2 = db.prepare(`
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
+			VALUES (?, ?, '+15551110002', 'sms', 0, datetime('now'), datetime('now'))
+			RETURNING id
+		`).get(`sms_cap_conv2_${Date.now()}`, sb2.id)
+		const insertStmt = db.prepare(`
+			INSERT INTO interaction_messages (interaction_id, channel, role, type, content)
+			VALUES (?, 'sms', 'user', 'text', 'test msg')
+		`)
+		for (let i = 0; i < 60; i++) insertStmt.run(inter1.id)
+		for (let i = 0; i < 39; i++) insertStmt.run(inter2.id)
+		const usageBefore = await agents.getUsage(sb2.id, testUserId)
+		assert.equal(usageBefore.test_sms_messages, 99)
+		assert.equal(usageBefore.test_sms_max_messages, 100)
+		assert.equal(usageBefore.is_test_sms_capped, false)
+		await assert.rejects(
+			() => dispatchApiRequest({
+				method: 'POST',
+				url: `/api/agents/${sb2.id}/interactions`,
+				session: { id: testSessionId, user_id: testUserId },
+				userId: testUserId,
+				body: {
+					channel: 'sms',
+					message: 'Message plus attachment exceeds 100',
+					media: [{
+						content_type: 'text/plain',
+						data: Buffer.from('hello').toString('base64')
+					}]
+				}
+			}),
+			(err) => err.status === 429 && /Daily text preview limit reached/i.test(err.message)
+		)
+		const msg100 = await dispatchApiRequest({
+			method: 'POST',
+			url: `/api/agents/${sb2.id}/interactions`,
+			session: { id: testSessionId, user_id: testUserId },
+			userId: testUserId,
+			body: { channel: 'sms', message: '100th message' }
+		})
+		assert.equal(msg100.ok, true)
+		const usageAfter = await agents.getUsage(sb1.id, testUserId)
+		assert.equal(usageAfter.test_sms_messages, 100)
+		assert.equal(usageAfter.is_test_sms_capped, true)
+		await assert.rejects(
+			() => dispatchApiRequest({
+				method: 'POST',
+				url: `/api/agents/${sb1.id}/interactions`,
+				session: { id: testSessionId, user_id: testUserId },
+				userId: testUserId,
+				body: { channel: 'sms', message: '101st message' }
+			}),
+			(err) => err.status === 429 && /Daily text preview limit reached/i.test(err.message)
+		)
+		await assert.rejects(
+			() => dispatchApiRequest({
+				method: 'POST',
+				url: `/api/agents/${sb1.id}/interactions`,
+				session: { id: testSessionId, user_id: testUserId },
+				userId: testUserId,
+				body: {
+					channel: 'sms',
+					media: Array.from({ length: 6 }, () => ({
+						content_type: 'text/plain',
+						data: Buffer.from('x').toString('base64')
+					}))
+				}
+			}),
+			(err) => err.status === 400 && /Maximum of 5 media attachments/i.test(err.message)
+		)
+	})
+
+	await t.test('interaction ledger is append-only (no DELETE endpoint), monotonic on duration_seconds, and preserves preview usage across canceled sandbox agents and staff isolation', async () => {
+		const adminId = 'test_user_ledger_' + Math.random().toString(36).slice(2, 8)
+		const adminSess = 'test_sess_ledger_' + Math.random().toString(36).slice(2, 8)
+		const staffId = 'test_staff_ledger_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Ledger Admin')`).run(adminId)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Staff Member')`).run(staffId)
+		db.prepare(`INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))`).run(adminSess, adminId)
+		const sb1 = await agents.create({ name: 'Ledger Sandbox 1' }, adminId)
+		const staffPersonalSb = await agents.create({ name: 'Staff Personal Sandbox' }, staffId)
+		db.prepare(`INSERT INTO agent_team (agent_id, user_id, role, display_name) VALUES (?, ?, 'staff', 'Staff Member')`).run(sb1.id, staffId)
+		for (let i = 0; i < 5; i++) {
+			const c = await voice.startWebCall(staffPersonalSb.id, { userId: staffId })
+			db.prepare(`UPDATE interactions SET duration_seconds = 120 WHERE id = ?`).run(c.interaction_id)
+		}
+		const sb1UsageInitial = await agents.getUsage(sb1.id, adminId)
+		assert.equal(sb1UsageInitial.test_voice_calls, 0)
+		assert.equal(sb1UsageInitial.is_test_voice_capped, false)
+		const initCall = await voice.handleAgentInitiation(sb1.id, {
+			headers: { 'x-retell-signature': 'mock' },
+			payload: { call_id: `init_sb_${Date.now()}`, caller_phone: '+16178675309' }
+		})
+		assert.equal(initCall.status, 200)
+		const initRow = db.prepare(`SELECT * FROM interactions WHERE agent_id = ?`).get(sb1.id)
+		assert.equal(initRow.billable, 0)
+		db.prepare(`UPDATE interactions SET duration_seconds = 120 WHERE id = ?`).run(initRow.id)
+		await dispatchApiRequest({
+			method: 'PATCH',
+			url: `/api/agents/${sb1.id}/interactions/${initRow.id}`,
+			session: { id: adminSess, user_id: adminId },
+			userId: adminId,
+			body: { duration_seconds: 0 }
+		})
+		const afterZeroPatch = db.prepare(`SELECT duration_seconds FROM interactions WHERE id = ?`).get(initRow.id)
+		assert.equal(afterZeroPatch.duration_seconds, 120)
+		assert.equal(typeof interactions.remove, 'undefined')
+		await assert.rejects(
+			() => dispatchApiRequest({
+				method: 'DELETE',
+				url: `/api/agents/${sb1.id}/interactions/${initRow.id}`,
+				session: { id: adminSess, user_id: adminId },
+				userId: adminId
+			}),
+			(err) => err.status === 404
+		)
+		const sb2 = await agents.create({ name: 'Ledger Sandbox 2' }, adminId)
+		const sb3 = await agents.create({ name: 'Ledger Sandbox 3' }, adminId)
+		db.prepare(`INSERT INTO agent_team (agent_id, user_id, role, display_name) VALUES (?, ?, 'staff', 'Staff Member')`).run(sb2.id, staffId)
+		db.prepare(`INSERT INTO agent_team (agent_id, user_id, role, display_name) VALUES (?, ?, 'staff', 'Staff Member')`).run(sb3.id, staffId)
+		const staffSb2 = await agents.create({ name: 'Staff Personal Sandbox 2' }, staffId)
+		assert.ok(staffSb2.id)
+		agents.addMember(sb1.id, { identifier: `second_admin_${Date.now()}@example.com`, role: 'admin' }, adminId)
+		await assert.rejects(
+			() => agents.updateMember(sb1.id, adminId, { role: 'staff' }, adminId),
+			(err) => err.status === 400 && /cannot demote administrator on an inactive or sandbox agent/i.test(err.message)
+		)
+		assert.throws(
+			() => agents.removeMember(sb1.id, adminId, adminId),
+			(err) => err.status === 400 && /cannot remove administrator from an inactive or sandbox agent/i.test(err.message)
+		)
+		db.prepare(`UPDATE agents SET voice_agent_id = 'retell_mock_sb1' WHERE id = ?`).run(sb1.id)
+		await agents.deleteAgent(sb1.id, adminId)
+		const sb1AfterDelete = agents.get(sb1.id)
+		assert.equal(sb1AfterDelete.status, 'canceled')
+		assert.equal(sb1AfterDelete.voice_agent_id, null)
+		assert.equal(agents.list(adminId).some(a => a.id === sb1.id), false)
+		await assert.rejects(
+			() => agents.create({ name: 'Blocked 4th Sandbox' }, adminId),
+			(err) => err.status === 429 && /Maximum of 3 sandbox agents reached/i.test(err.message)
+		)
+		await agents.deleteAgent(sb2.id, adminId)
+		assert.equal(agents.get(sb2.id), undefined)
+		const sb4 = await agents.create({ name: 'Ledger Sandbox 4' }, adminId)
+		assert.ok(sb3.id && sb4.id)
+		const usageAfterCancel = await agents.getUsage(sb4.id, adminId)
+		assert.equal(usageAfterCancel.test_voice_calls, 1)
+		assert.equal(usageAfterCancel.test_voice_seconds, 120)
+	})
 })
