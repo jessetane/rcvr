@@ -110,6 +110,14 @@ function update (agentId, interactionId, data = {}, userId = null) {
 	const updates = []
 	const values = []
 	if (data.claimed_by !== undefined) {
+		if (data.claimed_by !== null && data.claimed_by !== '') {
+			const isMember = db.prepare('SELECT 1 FROM agent_team WHERE agent_id = ? AND user_id = ?').get(agentId, data.claimed_by)
+			if (!isMember) {
+				const err = new Error('claimed_by user is not a member of this agent')
+				err.status = 400
+				throw err
+			}
+		}
 		updates.push('claimed_by = ?')
 		values.push(data.claimed_by)
 		if (!data.claimed_by) {
@@ -128,18 +136,21 @@ function update (agentId, interactionId, data = {}, userId = null) {
 	}
 	if (data.duration_seconds !== undefined) {
 		const existing = db.prepare(`
-			SELECT created_at, duration_seconds
+			SELECT created_at, duration_seconds, billable
 			FROM interactions
 			WHERE id = ? AND agent_id = ?
 		`).get(interactionId, agentId)
-		const requested = data.duration_seconds === null ? 0 : Math.max(0, Math.round(Number(data.duration_seconds) || 0))
-		const parsedStart = existing?.created_at ? parseDate(existing.created_at) : null
-		const elapsed = parsedStart && !isNaN(parsedStart.getTime())
-			? Math.max(1, Math.round((Date.now() - parsedStart.getTime()) / 1000))
-			: 0
-		const effectiveDuration = Math.max(existing?.duration_seconds || 0, Math.min(elapsed, TEST_VOICE_MAX_CALL_SECONDS), requested)
-		updates.push('duration_seconds = ?')
-		values.push(effectiveDuration)
+		if (existing && existing.billable === 0) {
+			const requested = data.duration_seconds === null ? 0 : Math.max(0, Math.round(Number(data.duration_seconds) || 0))
+			const cappedRequested = Math.min(requested, TEST_VOICE_MAX_CALL_SECONDS)
+			const parsedStart = existing.created_at ? parseDate(existing.created_at) : null
+			const elapsed = parsedStart && !isNaN(parsedStart.getTime())
+				? Math.max(1, Math.round((Date.now() - parsedStart.getTime()) / 1000))
+				: 0
+			const effectiveDuration = Math.max(existing.duration_seconds || 0, Math.min(elapsed, TEST_VOICE_MAX_CALL_SECONDS), cappedRequested)
+			updates.push('duration_seconds = ?')
+			values.push(effectiveDuration)
+		}
 	}
 	if (data.termination_reason !== undefined) {
 		updates.push('termination_reason = ?')

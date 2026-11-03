@@ -344,6 +344,12 @@ async function createCheckoutSession (agentId, { plan = 'starter', phoneNumber =
 			err.status = 400
 			throw err
 		}
+		const conflictingAgent = db.prepare('SELECT id FROM agents WHERE phone = ? AND id != ?').get(targetPhone, agent.id)
+		if (conflictingAgent) {
+			const err = new Error('phone number is already assigned to another agent')
+			err.status = 409
+			throw err
+		}
 	}
 	if (allowOverages !== undefined) {
 		db.prepare(`UPDATE agents SET allow_overages = ?, updated_at = datetime('now') WHERE id = ?`).run(allowOverages ? 1 : 0, agent.id)

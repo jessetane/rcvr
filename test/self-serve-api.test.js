@@ -370,6 +370,77 @@ test('Self-Serve API & MCP Onboarding Test Suite', async (t) => {
 			}),
 			{ status: 403 }
 		)
+
+		// Verify developer role is blocked from agent:billing endpoints (DELETE agent, checkout)
+		const devId = 'dev_role_' + Math.random().toString(36).slice(2, 8)
+		db.prepare(`INSERT INTO users (id, display_name) VALUES (?, 'Dev No Billing')`).run(devId)
+		db.prepare(`INSERT INTO agent_team (agent_id, user_id, role) VALUES (?, ?, 'developer')`).run(agent.id, devId)
+		await assert.rejects(
+			async () => dispatchApiRequest({
+				method: 'DELETE',
+				url: `/api/agents/${agent.id}`,
+				userId: devId,
+				session: { user_id: devId }
+			}),
+			{ status: 403 }
+		)
+		await assert.rejects(
+			async () => dispatchApiRequest({
+				method: 'POST',
+				url: `/api/agents/${agent.id}/checkout`,
+				userId: devId,
+				session: { user_id: devId },
+				body: { plan: 'starter', phone_number: '555' }
+			}),
+			{ status: 403 }
+		)
+
+		// Verify addMember and updateMember validate roles and enforce admin invariants on upsert
+		assert.throws(
+			() => agents.addMember(agent.id, { identifier: 'badrole@example.com', role: 'superadmin' }, testUserId),
+			(err) => err.status === 400 && /invalid role/i.test(err.message)
+		)
+		await assert.rejects(
+			() => agents.updateMember(agent.id, staffId, { role: 'superadmin' }, testUserId),
+			(err) => err.status === 400 && /invalid role/i.test(err.message)
+		)
+		const adminEmail = `admin_${Date.now()}@example.com`
+		db.prepare(`INSERT INTO user_identities (user_id, provider, identifier, is_contact, is_profile) VALUES (?, 'email', ?, 1, 1)`).run(testUserId, adminEmail)
+		assert.throws(
+			() => agents.addMember(agent.id, { identifier: adminEmail, role: 'staff' }, testUserId),
+			(err) => err.status === 400 && /cannot demote administrator/i.test(err.message)
+		)
+
+		// Verify agents.create ignores client-supplied body.id
+		const customIdAgent = await agents.create({ id: 'evil_custom_id', name: 'Server ID Agent' }, devId)
+		assert.notEqual(customIdAgent.id, 'evil_custom_id')
+		assert.equal(customIdAgent.id.length, 32)
+		await agents.deleteAgent(customIdAgent.id, devId)
+
+		// Verify unowned media file returns 404 even to authenticated user
+		const orphanFilename = `orphan_media_${Date.now()}.png`
+		const orphanPath = path.join(mediaDir, orphanFilename)
+		fs.writeFileSync(orphanPath, Buffer.from('89504e470d0a1a0a', 'hex'))
+		try {
+			const orphanMedia = makeReqRes({
+				method: 'GET',
+				url: `/api/media/${orphanFilename}`,
+				headers: { cookie: `session_id=${testSessionId}` }
+			})
+			handleHttpRequest(orphanMedia.req, orphanMedia.res)
+			const orphanOut = await orphanMedia.done
+			assert.equal(orphanOut.statusCode, 404)
+		} finally {
+			try { fs.unlinkSync(orphanPath) } catch (e) {}
+		}
+
+		// Verify dotfiles (.env, .git/HEAD) are blocked with 404 while /.well-known works
+		const dotEnvCall = makeReqRes({ method: 'GET', url: '/.env' })
+		handleHttpRequest(dotEnvCall.req, dotEnvCall.res)
+		assert.equal((await dotEnvCall.done).statusCode, 404)
+		const dotGitCall = makeReqRes({ method: 'GET', url: '/.git/HEAD' })
+		handleHttpRequest(dotGitCall.req, dotGitCall.res)
+		assert.equal((await dotGitCall.done).statusCode, 404)
 	})
 })
 

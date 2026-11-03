@@ -117,14 +117,17 @@ export function registerWebhookRoutes () {
 			WHERE im.media_url = ?
 			LIMIT 1
 		`).get(`/api/media/${filename}`)
-		if (owner?.agent_id) {
-			checkCapability({
-				userId: effectiveUserId,
-				agentId: owner.agent_id,
-				capability: 'interactions:read',
-				session
-			})
+		if (!owner?.agent_id) {
+			const err = new Error('not found')
+			err.status = 404
+			throw err
 		}
+		checkCapability({
+			userId: effectiveUserId,
+			agentId: owner.agent_id,
+			capability: 'interactions:read',
+			session
+		})
 		const filePath = path.join(MEDIA_DIR, filename)
 		const stat = fs.statSync(filePath, { throwIfNoEntry: false })
 		if (!stat || !stat.isFile()) {

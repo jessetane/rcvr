@@ -166,7 +166,7 @@ async function create (body = {}, userId = null) {
 	const voiceProvider = templated.voice_provider || 'retell'
 	const voiceSettings = typeof templated.voice_settings === 'string' ? templated.voice_settings : JSON.stringify(templated.voice_settings || {})
 	const emergencyPhone = templated.emergency_phone ? normalizePhone(templated.emergency_phone) : ''
-	const newAgentId = (body.id || '').trim() || crypto.randomBytes(16).toString('hex')
+	const newAgentId = crypto.randomBytes(16).toString('hex')
 	const agent = db.prepare(`
 		INSERT INTO agents (
 			id, name, description, system_prompt, first_message, schema,
@@ -337,6 +337,11 @@ function listMembers (agentId) {
 }
 
 function addMember (agentId, { identifier: rawIdentifier, display_name: rawDisplayName, email, phone: rawMemberPhone, role = 'staff', on_call, description }, userId = null) {
+	if (!['admin', 'staff', 'developer'].includes(role)) {
+		const err = new Error('invalid role')
+		err.status = 400
+		throw err
+	}
 	const { provider, identifier: targetIdentifier } = validateAndNormalizeIdentifier(rawIdentifier)
 	let cleanIdentifier = targetIdentifier
 	if (provider === 'phone') {
@@ -374,6 +379,21 @@ function addMember (agentId, { identifier: rawIdentifier, display_name: rawDispl
 			const e = new Error('phone number must be a verified identity for this user')
 			e.status = 400
 			throw e
+		}
+	}
+	const existingMember = db.prepare('SELECT role FROM agent_team WHERE agent_id = ? AND user_id = ?').get(agentId, user.id)
+	if (existingMember?.role === 'admin' && role !== 'admin') {
+		const agentRow = db.prepare('SELECT status FROM agents WHERE id = ?').get(agentId)
+		if (!agentRow || agentRow.status !== 'active') {
+			const err = new Error('cannot demote administrator on an inactive or sandbox agent')
+			err.status = 400
+			throw err
+		}
+		const adminCount = db.prepare(`SELECT COUNT(*) as count FROM agent_team WHERE agent_id = ? AND role = 'admin'`).get(agentId).count
+		if (adminCount === 1) {
+			const err = new Error('cannot demote the last administrator')
+			err.status = 400
+			throw err
 		}
 	}
 	db.prepare(`
@@ -431,6 +451,11 @@ async function updateMember (agentId, targetUserId, data = {}, requestingUserId 
 		throw err
 	}
 	let { display_name, email, phone, role, on_call, description } = data
+	if (role !== undefined && !['admin', 'staff', 'developer'].includes(role)) {
+		const err = new Error('invalid role')
+		err.status = 400
+		throw err
+	}
 	if (phone !== undefined && phone !== null && phone !== '') {
 		try {
 			phone = normalizePhone(phone)
@@ -561,8 +586,13 @@ async function remove (agentId, requestingUserId = null) {
 		}
 		const hasInteractions = db.prepare('SELECT 1 FROM interactions WHERE agent_id = ? LIMIT 1').get(agentId)
 		if (!hasInteractions) {
-			db.prepare('DELETE FROM agent_team WHERE agent_id = ?').run(agentId)
-			db.prepare('DELETE FROM agents WHERE id = ?').run(agentId)
+			const hardDeleteTx = db.transaction(() => {
+				db.prepare('DELETE FROM notes WHERE agent_id = ?').run(agentId)
+				db.prepare('DELETE FROM agent_mcp_servers WHERE agent_id = ?').run(agentId)
+				db.prepare('DELETE FROM agent_team WHERE agent_id = ?').run(agentId)
+				db.prepare('DELETE FROM agents WHERE id = ?').run(agentId)
+			})
+			hardDeleteTx()
 			return true
 		}
 		db.prepare(`
@@ -685,23 +715,27 @@ async function provisionAgentPhone (agentId, phoneOrAreaCode, options = {}) {
 	let phone = null
 	let phoneSid = agent.twilio_phone_sid || null
 	const hasTwilioAuth = Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN)
-	if (!isAreaCode && agent.phone === normalizePhone(val) && phoneSid) {
-		phone = agent.phone
-	} else {
-		if (!isAreaCode) {
-			const norm = normalizePhone(val)
-			if (hasTwilioAuth && !isTestPhone(norm)) {
-				try {
-					phoneSid = await getPhoneNumberSid(norm)
-					phone = norm
-				} catch (e) {}
-			}
+	if (!isAreaCode) {
+		const norm = normalizePhone(val)
+		const conflictingAgent = db.prepare('SELECT id FROM agents WHERE phone = ? AND id != ?').get(norm, agent.id)
+		if (conflictingAgent) {
+			const err = new Error('phone number is already assigned to another agent')
+			err.status = 409
+			throw err
 		}
-		if (!phone) {
-			const purchased = await provisionPhoneNumber(val)
-			phone = purchased.phone_number
-			phoneSid = purchased.sid
+		if (agent.phone === norm && phoneSid) {
+			phone = agent.phone
+		} else if (agent.phone === norm && hasTwilioAuth && !isTestPhone(norm)) {
+			try {
+				phoneSid = await getPhoneNumberSid(norm)
+				phone = norm
+			} catch (e) {}
 		}
+	}
+	if (!phone) {
+		const purchased = await provisionPhoneNumber(val)
+		phone = purchased.phone_number
+		phoneSid = purchased.sid
 	}
 	if (hasTwilioAuth && phoneSid && !isTestPhone(phone)) {
 		try {

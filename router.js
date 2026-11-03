@@ -8,7 +8,8 @@ const version = packageJson.version || '1.0.0'
 const ROLE_CAPABILITIES = {
 	admin: ['*'],
 	developer: [
-		'agent:*',
+		'agent:read',
+		'agent:write',
 		'members:read',
 		'notes:*',
 		'interactions:read',

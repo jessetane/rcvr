@@ -298,6 +298,9 @@ async function handleHttpRequest (req, res) {
 
 	// statics & SPA fallback
 	if (req.method === 'GET' || req.method === 'HEAD') {
+		if (pathname.split('/').some(part => part.startsWith('.') && part !== '.well-known')) {
+			return send(res, 404, { error: 'not found' }, req)
+		}
 		const base = getBaseUrl(req)
 		res.setHeader('Link', `<${base}/.well-known/oauth-protected-resource>; rel="oauth-protected-resource", <${base}/mcp>; rel="mcp-server"`)
 		const SpaPathnames = {

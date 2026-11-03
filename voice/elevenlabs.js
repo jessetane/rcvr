@@ -341,7 +341,7 @@ class ElevenLabsProvider extends VoiceProvider {
 		const activeNames = servers.map(s => `mcp_${dbId}_${s.id}`)
 		for (const oldServer of existingServers) {
 			const sName = oldServer.name || oldServer.config?.name
-			if (sName && sName.startsWith(`mcp_${dbId}`) && !activeNames.includes(sName)) {
+			if (sName && sName.startsWith(`mcp_${dbId}_`) && !activeNames.includes(sName)) {
 				const oldId = oldServer.mcp_server_id || oldServer.id
 				if (oldId) {
 					await this.apiRequest(`https://api.elevenlabs.io/v1/convai/mcp-servers/${oldId}`, 'DELETE').catch(() => {})
@@ -401,7 +401,7 @@ class ElevenLabsProvider extends VoiceProvider {
 		}
 		for (const oldTool of existingTools) {
 			const cfg = oldTool.tool_config
-			if (cfg?.type === 'mcp' && cfg.mcp_server_name && cfg.mcp_server_name.startsWith(`mcp_${dbId}`)) {
+			if (cfg?.type === 'mcp' && cfg.mcp_server_name && cfg.mcp_server_name.startsWith(`mcp_${dbId}_`)) {
 				if (!toolIds.includes(oldTool.id)) {
 					await this.apiRequest(`https://api.elevenlabs.io/v1/convai/tools/${oldTool.id}`, 'DELETE').catch(() => {})
 				}

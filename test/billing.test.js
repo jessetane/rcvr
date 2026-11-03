@@ -350,5 +350,19 @@ test('Billing Products, Checkout & Webhooks Test Suite', async (t) => {
 			async () => billing.createPortalSession(agent2.id, { userId: userA }),
 			{ status: 403 }
 		)
+
+		// Cross-tenant phone hijacking check: agent1 cannot checkout or provision with agent2's assigned phone (+15551000002)
+		await assert.rejects(
+			() => billing.createCheckoutSession(agent1.id, {
+				plan: 'starter',
+				phoneNumber: '+15551000002',
+				userId: userA
+			}),
+			(err) => err.status === 409 && /phone number is already assigned to another agent/i.test(err.message)
+		)
+		await assert.rejects(
+			() => agents.provisionAgentPhone(agent1.id, '+15551000002'),
+			(err) => err.status === 409 && /phone number is already assigned to another agent/i.test(err.message)
+		)
 	})
 })

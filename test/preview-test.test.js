@@ -518,5 +518,22 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		const rowA = db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(sharedCallId)
 		assert.equal(rowA.agent_id, agentA.id)
 		assert.equal(rowA.duration_seconds, null)
+
+		// Verify interactions.update caps non-billable duration_seconds at 180s, ignores duration updates on billable interactions, and validates claimed_by
+		interactions.update(agentA.id, rowA.id, { duration_seconds: 999999 })
+		const cappedRow = db.prepare('SELECT duration_seconds FROM interactions WHERE id = ?').get(rowA.id)
+		assert.equal(cappedRow.duration_seconds, 180)
+		const billableInter = db.prepare(`
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, duration_seconds)
+			VALUES (?, ?, '+16175550199', 'voice', 1, 45)
+			RETURNING id
+		`).get(`billable_call_${Date.now()}`, agentA.id)
+		interactions.update(agentA.id, billableInter.id, { duration_seconds: 180 })
+		const billableRowAfter = db.prepare('SELECT duration_seconds FROM interactions WHERE id = ?').get(billableInter.id)
+		assert.equal(billableRowAfter.duration_seconds, 45)
+		assert.throws(
+			() => interactions.update(agentA.id, rowA.id, { claimed_by: 'non_member_user_id' }),
+			(err) => err.status === 400 && /claimed_by user is not a member of this agent/i.test(err.message)
+		)
 	})
 })
