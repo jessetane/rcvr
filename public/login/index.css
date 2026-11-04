@@ -5,11 +5,11 @@ x-login-verify {
 	text-align: center;
 }
 
-x-login > .column,
-x-login-verify > .column {
+x-app > x-login > .column,
+x-app > x-login-verify > .column {
 	align-items: center;
 	width: 100%;
-	max-width: 440px;
+	max-width: 480px;
 }
 
 x-login #byline,
@@ -65,7 +65,7 @@ x-login-verify .factor-btn {
 
 @media (min-width: 480px) {
 	.auth-card {
-		max-width: 440px;
+		max-width: 480px;
 		padding: 2rem;
 	}
 }

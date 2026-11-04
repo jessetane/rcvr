@@ -45,6 +45,9 @@ class Menu extends HTMLElement {
 				state.menu.classList.remove('show')
 			}
 		})
+		state.url.addEventListener('change', () => {
+			this.classList.remove('show')
+		})
 		state.addEventListener('change', this.render)
 	}
 

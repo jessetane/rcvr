@@ -15,6 +15,11 @@ class Tray extends HTMLElement {
 		this.inner = this.querySelector('#inner')
 		this.closeBtn = this.querySelector('#close')
 		this.closeBtn.addEventListener('click', this.close)
+		this.addEventListener('transitionend', evt => {
+			if (evt.target === this && !this.classList.contains('show')) {
+				this.inner.innerHTML = ''
+			}
+		})
 		state.addEventListener('change', this.render)
 		this.render()
 	}
@@ -32,7 +37,9 @@ class Tray extends HTMLElement {
 
 	close = () => {
 		this.classList.remove('show')
-		this.inner.innerHTML = ''
+		if (!this.classList.contains('animate')) {
+			this.inner.innerHTML = ''
+		}
 		this.render()
 		this.dispatchEvent(new Event('close'))
 	}

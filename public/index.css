@@ -49,6 +49,7 @@
 	--text-byline: light-dark(oklch(0.56 0.006 85), oklch(0.58 0.005 85));
 	--text-inverse: light-dark(oklch(0.985 0.004 85), oklch(0.13 0.004 260));
 	--border: light-dark(oklch(0.86 0.006 85), oklch(0.26 0.006 260));
+	--border-focus: light-dark(oklch(0.68 0.006 85), oklch(0.42 0.006 260));
 	--border-strong: light-dark(oklch(0.22 0.005 85), oklch(0.84 0.004 85));
 	--border-subtle: light-dark(oklch(0.91 0.005 85), oklch(0.21 0.005 260));
 	--primary: var(--text-strong);
@@ -130,8 +131,7 @@ x-app > * > .column,
 x-app > * > .column.narrow {
 	width: 100%;
 	max-width: var(--grid-max-width);
-	margin-left: auto;
-	margin-right: auto;
+	margin: auto;
 	padding: 2rem 1.5rem;
 }
 
@@ -387,12 +387,9 @@ input:focus,
 textarea:focus,
 select:focus {
 	outline: none;
-	border-color: var(--border-strong);
+	border-color: var(--border-focus);
 }
 
-input:focus-visible,
-textarea:focus-visible,
-select:focus-visible,
 button:focus-visible,
 .button:focus-visible,
 a:focus-visible {
