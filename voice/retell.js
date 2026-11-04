@@ -416,8 +416,15 @@ class RetellProvider extends VoiceProvider {
 		} catch (err) {
 			if (err.message && err.message.includes('already exists')) {
 				const updatePayload = {
+					termination_uri: sipConfig.termination_uri,
 					inbound_agents: [{ agent_id: agentId, weight: 1.0 }],
-					outbound_agents: [{ agent_id: agentId, weight: 1.0 }]
+					outbound_agents: [{ agent_id: agentId, weight: 1.0 }],
+					sip_outbound_trunk_config: {
+						termination_uri: sipConfig.termination_uri,
+						auth_username: sipConfig.username,
+						auth_password: sipConfig.password,
+						transport: 'TCP'
+					}
 				}
 				if (sipConfig.inbound_webhook_url) {
 					updatePayload.inbound_webhook_url = sipConfig.inbound_webhook_url
