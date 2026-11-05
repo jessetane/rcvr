@@ -7,6 +7,7 @@ import { searchAvailableNumbers } from '../phone.js'
 import { fetchMcpTools } from '../mcp.js'
 import { discoverOAuth } from '../oauth.js'
 import { getBaseUrl } from '../util.js'
+import { buildSessionCookie } from './auth.js'
 
 export function registerAgentRoutes () {
 	addRoute('GET', '/api/templates', async () => templates.listTemplates(), {
@@ -504,10 +505,13 @@ export function registerAgentRoutes () {
 			action: 'remove'
 		}
 	})
-	addRoute('GET', '/api/agents/:agentId/mcp-servers/oauth/start', async ({ params, query, req, res, userId }) => {
+	addRoute('GET', '/api/agents/:agentId/mcp-servers/oauth/start', async ({ params, query, req, res, userId, session }) => {
 		const mcpUrl = query?.url
 		const { redirectUrl } = await agents.startMcpServerOAuth(params.agentId, mcpUrl, getBaseUrl(req), userId)
 		if (res) {
+			if (session?.id) {
+				res.setHeader('Set-Cookie', buildSessionCookie(req, session.id, 30 * 24 * 60 * 60))
+			}
 			res.statusCode = 302
 			res.setHeader('Location', redirectUrl)
 			res.end()

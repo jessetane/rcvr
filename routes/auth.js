@@ -5,9 +5,9 @@ import * as sessions from '../api/sessions.js'
 import { parseCookies, getBaseUrl } from '../util.js'
 import { getProtectedResourceMetadata, getAuthServerMetadata, registerOAuthClientMetadata } from '../oauth.js'
 
-function buildSessionCookie (req, value, maxAgeSeconds) {
+export function buildSessionCookie (req, value, maxAgeSeconds) {
 	const secure = getBaseUrl(req).startsWith('https://') ? '; Secure' : ''
-	return `session_id=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${secure}`
+	return `session_id=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`
 }
 
 export function registerAuthRoutes () {
