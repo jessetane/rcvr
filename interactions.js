@@ -711,7 +711,13 @@ async function handlePostInteraction (data) {
 				AND deleted_at IS NULL
 				AND (caller_phone = ? OR caller_phone = ?)
 				AND channel = 'voice'
-				AND duration_seconds IS NULL
+				AND (
+					duration_seconds IS NULL
+					OR (
+						(conversation_id LIKE 'voice_%' OR conversation_id LIKE 'web_voice_%')
+						AND datetime(created_at) >= datetime('now', '-1 hour')
+					)
+				)
 			ORDER BY created_at DESC
 			LIMIT 1
 		`).get(agent.id, callerPhone || rawPhone, rawPhone || callerPhone)

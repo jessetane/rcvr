@@ -318,6 +318,26 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		assert.equal(interaction.billable, 0)
 		assert.equal(interaction.caller_phone, '+15557654321')
 		assert.equal(interaction.duration_seconds, 45)
+		const elWebPlaceholder = db.prepare(`
+			INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, duration_seconds, created_at, updated_at)
+			VALUES (?, ?, '+15557654321', 'voice', 0, 9, datetime('now'), datetime('now'))
+			RETURNING *
+		`).get(`web_voice_${Date.now()}`, agent.id)
+		const elConvId = `conv_${Date.now()}`
+		await interactions.handlePostInteraction({
+			provider: 'retell',
+			callId: elConvId,
+			agentId: agent.voice_agent_id || agent.id,
+			callerPhone: '+15557654321',
+			durationSeconds: 8,
+			terminationReason: 'Client disconnected: 1005',
+			turns: [{ role: 'agent', content: 'Hello, how can I help?' }]
+		})
+		const mergedRow = db.prepare('SELECT * FROM interactions WHERE id = ?').get(elWebPlaceholder.id)
+		assert.equal(mergedRow.conversation_id, elConvId)
+		assert.equal(mergedRow.duration_seconds, 8)
+		const dupCount = db.prepare('SELECT COUNT(*) as c FROM interactions WHERE agent_id = ? AND caller_phone = ?').get(agent.id, '+15557654321').c
+		assert.equal(dupCount, 2)
 	})
 
 	await t.test('prompt injection fencing and media attachment allowlist enforce security across voice, SMS, and history', async () => {
