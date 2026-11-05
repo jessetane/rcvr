@@ -508,7 +508,10 @@ class RetellProvider extends VoiceProvider {
 		return {
 			provider: 'retell',
 			call_id: data.call_id,
-			access_token: data.access_token
+			access_token: data.access_token,
+			transport: data.transport,
+			ice_servers: data.ice_servers,
+			url: data.url
 		}
 	}
 }

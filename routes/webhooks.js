@@ -178,6 +178,9 @@ export function registerWebhookRoutes () {
 	addRoute('POST', '/api/agents/:agentId/mcp', async ({ req, res, params }) => {
 		return handleMcp(req, res, params.agentId)
 	}, { spec: false })
+	addRoute('GET', '/api/agents/:agentId/mcp', async ({ req, res, params }) => {
+		return handleMcp(req, res, params.agentId)
+	}, { spec: false })
 	addRoute('POST', '/api/agents/:agentId/initiation', async ({ req, params, body, headers }) => {
 		const rawBody = req?.rawBody || Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
 		let payload = typeof body === 'object' && body !== null ? body : {}

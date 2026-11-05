@@ -241,7 +241,7 @@ class AgentTest extends HTMLElement {
 			this.isCalling = true
 			this.callStartTime = Date.now()
 			if (data.provider === 'retell' && data.access_token && !data.mock) {
-				await this.connectRetellWebCall(data.access_token)
+				await this.connectRetellWebCall(data)
 			} else if (data.provider === 'elevenlabs' && data.signed_url && !data.mock) {
 				await this.connectElevenLabsWs(data.signed_url, data.dynamic_variables)
 			}
@@ -259,14 +259,16 @@ class AgentTest extends HTMLElement {
 		}
 	}
 
-	async connectRetellWebCall (accessToken) {
+	async connectRetellWebCall (data) {
 		const [retellMod, livekitMod] = await Promise.all([
-			import('https://esm.sh/retell-client-js-sdk@3.0.2'),
+			import('https://esm.sh/retell-client-js-sdk@3.0.3'),
 			import('https://esm.sh/livekit-client@2.5.1')
 		])
 		if (livekitMod.setLogLevel) livekitMod.setLogLevel('warn')
 		const RetellWebClient = retellMod.RetellWebClient || retellMod.default?.RetellWebClient || retellMod.default
-		this.retellClient = new RetellWebClient()
+		this.retellClient = new RetellWebClient({
+			defaultTransport: data.transport || 'gateway'
+		})
 		this.retellClient.on('call_ended', () => {
 			if (this.isCalling) this.stopVoiceCall()
 		})
@@ -280,7 +282,11 @@ class AgentTest extends HTMLElement {
 			this.updateSampleMeter(audioData)
 		})
 		await this.retellClient.startCall({
-			accessToken,
+			accessToken: data.access_token,
+			callId: data.call_id,
+			transport: data.transport || 'gateway',
+			iceServers: data.ice_servers,
+			url: data.url,
 			sampleRate: 24000,
 			emitRawAudioSamples: true
 		})
