@@ -102,7 +102,7 @@ class RetellProvider extends VoiceProvider {
 		}
 		try {
 			const res = await this.apiRequest('https://api.retellai.com/list-voices', 'GET')
-			const list = Array.isArray(res) ? res : (res?.voices || [])
+			const list = (Array.isArray(res) ? res : (res?.voices || [])).filter(v => v.provider !== 'xai')
 			const voices = list.map(v => ({
 				id: v.voice_id,
 				name: v.voice_name || v.voice_id,
@@ -315,7 +315,7 @@ class RetellProvider extends VoiceProvider {
 			url: server.url,
 			headers: {
 				...(server.token ? { Authorization: `Bearer ${server.token}` } : {}),
-				'x-caller-phone': '{{system__caller_id}}'
+				'x-caller-phone': '{{caller_phone}}'
 			}
 		}))
 	}

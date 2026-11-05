@@ -306,9 +306,12 @@ class AgentTest extends HTMLElement {
 		}
 		this.webSocket.onopen = () => {
 			if (dynamicVariables) {
+				const clientVars = Object.fromEntries(
+					Object.entries(dynamicVariables).filter(([k]) => !k.startsWith('system__'))
+				)
 				this.webSocket.send(JSON.stringify({
 					type: 'conversation_initiation_client_data',
-					dynamic_variables: dynamicVariables
+					dynamic_variables: clientVars
 				}))
 			}
 			if (this.audioContext && mediaSource) {

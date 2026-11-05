@@ -86,7 +86,8 @@ class ElevenLabsProvider extends VoiceProvider {
 		try {
 			const res = await this.apiRequest('https://api.elevenlabs.io/v1/voices', 'GET')
 			list = Array.isArray(res?.voices) ? res.voices : (Array.isArray(res) ? res : [])
-		} catch (err) {
+		} catch (err) {}
+		if (list.length === 0) {
 			try {
 				const publicRes = await request('https://api.elevenlabs.io/v1/voices')
 				const publicData = await publicRes.json()
@@ -298,7 +299,7 @@ class ElevenLabsProvider extends VoiceProvider {
 			if (server.token) {
 				requestHeaders['Authorization'] = `Bearer ${server.token}`
 			}
-			requestHeaders['x-caller-phone'] = '{{system__caller_id}}'
+			requestHeaders['x-caller-phone'] = '{{caller_phone}}'
 			if (!mcpServer) {
 				try {
 					mcpServer = await this.apiRequest('https://api.elevenlabs.io/v1/convai/mcp-servers', 'POST', {
@@ -598,9 +599,12 @@ class ElevenLabsProvider extends VoiceProvider {
 	}
 
 	formatInitiationResponse (dynamicVariables) {
+		const clientVars = Object.fromEntries(
+			Object.entries(dynamicVariables || {}).filter(([k]) => !k.startsWith('system__'))
+		)
 		return {
 			type: 'conversation_initiation_client_data',
-			dynamic_variables: dynamicVariables
+			dynamic_variables: clientVars
 		}
 	}
 

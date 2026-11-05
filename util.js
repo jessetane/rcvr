@@ -152,15 +152,21 @@ async function request () {
 		let msg = rawText
 		try {
 			const parsed = JSON.parse(rawText)
-			if (parsed.error) {
-				try {
-					const inner = JSON.parse(parsed.error)
-					msg = inner.message || parsed.error
-				} catch (e) {
-					msg = parsed.error
-				}
-			} else if (parsed.message) {
+			if (parsed.message) {
 				msg = parsed.message
+			} else if (parsed.error_description) {
+				msg = parsed.error_description
+			} else if (parsed.error) {
+				if (typeof parsed.error === 'object') {
+					msg = parsed.error.message || JSON.stringify(parsed.error)
+				} else {
+					try {
+						const inner = JSON.parse(parsed.error)
+						msg = inner.message || parsed.error
+					} catch (e) {
+						msg = parsed.error
+					}
+				}
 			}
 		} catch (e) {}
 		const err = new Error(msg)

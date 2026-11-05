@@ -1269,7 +1269,7 @@ function getMcpServers (agentId) {
 			id: 'builtin',
 			agent_id: agentId,
 			name: 'builtin',
-			url: `${appUrl}/api/agents/${agentId}/mcp?caller_phone={{system__caller_id}}`,
+			url: `${appUrl}/api/agents/${agentId}/mcp?caller_phone={{caller_phone}}`,
 			token: getAgentMcpToken(agentId),
 			created_at: new Date().toISOString()
 		})
