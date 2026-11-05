@@ -155,11 +155,6 @@ class RetellProvider extends VoiceProvider {
 		return { 'Authorization': `Bearer ${apiKey}` }
 	}
 
-	getTimeSection (options) {
-		const tz = options.timezone || 'America/New_York'
-		return `## Current Date & Time\n- Current Local Time: {{current_time_${tz}}}\n- Use this real-time reference to accurately resolve relative dates like "today", "tomorrow", "this Friday", or "next Wednesday".`
-	}
-
 	verifySignature (rawBody, signature) {
 		let secret = process.env.RETELL_WEBHOOK_SECRET
 		if (!secret) {

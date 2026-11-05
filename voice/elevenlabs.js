@@ -139,10 +139,6 @@ class ElevenLabsProvider extends VoiceProvider {
 		return { 'xi-api-key': apiKey }
 	}
 
-	getTimeSection () {
-		return `## Current Date & Time\n- Current UTC Time: {{system__time_utc}}\n- Current Local Time: {{system__time}}\n- Use this real-time reference to accurately resolve relative dates like "today", "tomorrow", "this Friday", or "next Wednesday".`
-	}
-
 	verifySignature (rawBody, signature) {
 		const secret = process.env.ELEVENLABS_WEBHOOK_SECRET
 		if (!secret) {

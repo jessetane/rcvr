@@ -1,5 +1,5 @@
 import { request, resolveTemplate } from '../util.js'
-import { SECURITY_PROMPT_SECTION } from '../ai.js'
+import { SECURITY_PROMPT_SECTION, formatTimePromptSection } from '../ai.js'
 
 export { VoiceProvider }
 
@@ -61,28 +61,15 @@ class VoiceProvider {
 			sections.push(`## Agent Team\n${staffList}`)
 		}
 		if (!basePrompt.includes('{{team_notes}}')) {
-			const notesSection = this.getTeamNotesSection(options)
-			if (notesSection) sections.push(notesSection)
+			sections.push('{{team_notes}}')
 		}
-		const timeSection = this.getTimeSection(options)
-		if (timeSection) sections.push(timeSection)
+		if (!basePrompt.includes('{{current_time}}')) {
+			sections.push(formatTimePromptSection('{{current_time}}'))
+		}
 		if (!basePrompt.includes('{{interaction_history}}')) {
-			const historySection = this.getInteractionHistorySection(options)
-			if (historySection) sections.push(historySection)
+			sections.push(`## Recent Interaction History\n{{interaction_history}}\n- Use this history to provide personalized, informed context if the caller is following up on a past interaction or message.`)
 		}
 		return sections.join('\n\n')
-	}
-
-	getTimeSection () {
-		return null
-	}
-
-	getTeamNotesSection () {
-		return `{{team_notes}}`
-	}
-
-	getInteractionHistorySection () {
-		return `## Recent Interaction History\n{{interaction_history}}\n- Use this history to provide personalized, informed context if the caller is following up on a past interaction or message.`
 	}
 
 	async apiRequest (url, method, body = null) {

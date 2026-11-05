@@ -3,8 +3,8 @@ import path from 'path'
 import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 import db from './db.js'
-import { parseDate, getAppName, resolveTemplate } from './util.js'
-import { describeImage, generateWithRetry, createChatModel, mapToolsToGemini, SECURITY_PROMPT_SECTION, ALLOWED_MEDIA_MIMES, MAX_MEDIA_BYTES, sanitizeXmlContent } from './ai.js'
+import { parseDate, fmtCurrentTime, getAppName, resolveTemplate } from './util.js'
+import { describeImage, generateWithRetry, createChatModel, mapToolsToGemini, SECURITY_PROMPT_SECTION, formatTimePromptSection, ALLOWED_MEDIA_MIMES, MAX_MEDIA_BYTES, sanitizeXmlContent } from './ai.js'
 import { summarizeInteraction, getFormattedRecentHistory, getActiveVoiceInteraction, insertMessage, getMessages, isLatest } from './interactions.js'
 import { sendSms as twilioSendSms, bridgeCall, normalizePhone, fetchTwilioMedia, generateTestPhone, isTestPhone } from './phone.js'
 import { notifyChange } from './events.js'
@@ -20,7 +20,8 @@ export {
 	sendCourteousUnavailableSms,
 	cancelInteractionTimers,
 	nudge,
-	messagesToGeminiContents
+	messagesToGeminiContents,
+	buildSmsSystemPrompt
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -499,23 +500,10 @@ function queueTurnProcessing (agent, callerPhone, interactionId) {
 	debounceQueue.set(queueKey, timer)
 }
 
-function getCurrentDateTimeString (timeZone = process.env.TIMEZONE || 'America/New_York') {
-	const now = new Date()
-	return new Intl.DateTimeFormat('en-US', {
-		timeZone,
-		weekday: 'long',
-		year: 'numeric',
-		month: 'long',
-		day: 'numeric',
-		hour: 'numeric',
-		minute: '2-digit',
-		timeZoneName: 'short'
-	}).format(now)
-}
-
 function buildSmsSystemPrompt (agent, callerPhone = null, interactionId = null) {
 	const sections = []
 	let basePrompt = (agent.system_prompt || '').replace(/\n## Tools Available to You[\s\S]*/i, '').trim()
+	const currentTime = fmtCurrentTime(agent.timezone || process.env.TIMEZONE || 'America/New_York')
 	const formattedHistory = getFormattedRecentHistory(agent.id, callerPhone, { limit: 4, excludeId: interactionId })
 	const activeNotes = listNotes(agent.id)
 	const formattedNotes = formatNotesPrompt(activeNotes)
@@ -527,6 +515,7 @@ function buildSmsSystemPrompt (agent, callerPhone = null, interactionId = null) 
 	}
 	const resolvedCaller = callerPhone || 'Unknown'
 	basePrompt = basePrompt
+		.replaceAll('{{current_time}}', currentTime)
 		.replaceAll('{{system__caller_id}}', resolvedCaller)
 		.replaceAll('{{caller_phone}}', resolvedCaller)
 		.replaceAll('{{caller_id}}', resolvedCaller)
@@ -561,9 +550,9 @@ function buildSmsSystemPrompt (agent, callerPhone = null, interactionId = null) 
 	if (!(agent.system_prompt || '').includes('{{team_notes}}') && formattedNotes) {
 		sections.push(formattedNotes)
 	}
-	sections.push(`## Current Date & Time Context
-Current Date & Time: ${getCurrentDateTimeString(agent.timezone || process.env.TIMEZONE || 'America/New_York')}
-When calculating relative dates (such as "today", "tomorrow", "next Wednesday", "next week"), always use the current date and time above as the reference point.`)
+	if (!(agent.system_prompt || '').includes('{{current_time}}')) {
+		sections.push(formatTimePromptSection(currentTime))
+	}
 	if (!(agent.system_prompt || '').includes('{{interaction_history}}')) {
 		sections.push(`## Recent Interaction History\n${formattedHistory}`)
 	}

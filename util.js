@@ -2,6 +2,7 @@ export {
 	request,
 	parseDate,
 	fmtTime,
+	fmtCurrentTime,
 	fmtRelativeTime,
 	fmtDob,
 	fmtDuration,
@@ -191,6 +192,37 @@ function fmtTime (ts) {
 	const d = parseDate(ts)
 	if (!d || isNaN(d.getTime())) return
 	return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true })
+}
+
+function fmtCurrentTime (timeZone = 'America/New_York', now = new Date()) {
+	const d = parseDate(now) || new Date()
+	const human = new Intl.DateTimeFormat('en-US', {
+		timeZone,
+		weekday: 'long',
+		year: 'numeric',
+		month: 'long',
+		day: 'numeric',
+		hour: 'numeric',
+		minute: '2-digit',
+		hour12: true,
+		timeZoneName: 'short'
+	}).format(d).replace(/\s+/g, ' ')
+	const parts = Object.fromEntries(
+		new Intl.DateTimeFormat('en-US', {
+			timeZone,
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit',
+			hour: '2-digit',
+			minute: '2-digit',
+			second: '2-digit',
+			hourCycle: 'h23',
+			timeZoneName: 'longOffset'
+		}).formatToParts(d).map(p => [p.type, p.value])
+	)
+	const offset = parts.timeZoneName.replace(/^GMT/, '') || '+00:00'
+	const iso = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${offset}`
+	return `${human} (${timeZone}, ${iso})`
 }
 
 function fmtRelativeTime (ts) {

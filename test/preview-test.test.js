@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import db from '../db.js'
+import { fmtCurrentTime } from '../util.js'
 import * as phone from '../phone.js'
 import * as agents from '../agents.js'
 import * as voice from '../voice.js'
@@ -39,6 +40,8 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 		assert.equal(result.billable, 0)
 		assert.ok(result.dynamic_variables)
 		assert.equal(result.dynamic_variables.caller_phone, '+15551234567')
+		assert.ok(result.dynamic_variables.current_time)
+		assert.ok(result.dynamic_variables.current_time.includes('America/New_York'))
 		assert.ok(result.call_id || result.signed_url)
 		const preCreated = db.prepare('SELECT * FROM interactions WHERE id = ?').get(result.interaction_id)
 		assert.ok(preCreated)
@@ -839,5 +842,74 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 			() => interactions.update(agentA.id, rowA.id, { claimed_by: 'non_member_user_id' }),
 			(err) => err.status === 400 && /claimed_by user is not a member of this agent/i.test(err.message)
 		)
+	})
+
+	await t.test('fmtCurrentTime formats 12-hour AM/PM, timezone, and local ISO-8601 offset accurately and unifies prompts and dynamicVariables across ElevenLabs, Retell, and SMS', async () => {
+		const estDate = new Date('2026-11-05T11:55:00Z')
+		assert.equal(
+			fmtCurrentTime('America/New_York', estDate),
+			'Thursday, November 5, 2026 at 6:55 AM EST (America/New_York, 2026-11-05T06:55:00-05:00)'
+		)
+		const edtDate = new Date('2026-07-05T18:30:00Z')
+		assert.equal(
+			fmtCurrentTime('America/New_York', edtDate),
+			'Sunday, July 5, 2026 at 2:30 PM EDT (America/New_York, 2026-07-05T14:30:00-04:00)'
+		)
+		assert.equal(
+			fmtCurrentTime('America/Los_Angeles', estDate),
+			'Thursday, November 5, 2026 at 3:55 AM PST (America/Los_Angeles, 2026-11-05T03:55:00-08:00)'
+		)
+		assert.equal(
+			fmtCurrentTime('UTC', estDate),
+			'Thursday, November 5, 2026 at 11:55 AM UTC (UTC, 2026-11-05T11:55:00+00:00)'
+		)
+		const agent = await agents.create({
+			name: 'Unified Time Agent',
+			timezone: 'America/Los_Angeles'
+		})
+		const retell = voice.getProvider('retell')
+		const eleven = voice.getProvider('elevenlabs')
+		const retellPrompt = retell.buildSystemPrompt(agent)
+		const elevenPrompt = eleven.buildSystemPrompt(agent)
+		const smsPrompt = sms.buildSmsSystemPrompt(agent, '+15551234567')
+		const expectedVoiceTimeSection = `## Current Date & Time\n- Current Local Time: {{current_time}}\n- Use this real-time reference to accurately resolve relative dates like "today", "tomorrow", "this Friday", or "next Wednesday".`
+		assert.ok(retellPrompt.includes(expectedVoiceTimeSection))
+		assert.ok(elevenPrompt.includes(expectedVoiceTimeSection))
+		assert.ok(!retellPrompt.includes('current_time_'))
+		assert.ok(!elevenPrompt.includes('system__time'))
+		assert.ok(!elevenPrompt.includes('system__time_utc'))
+		assert.ok(smsPrompt.includes('## Current Date & Time\n- Current Local Time: '))
+		assert.ok(smsPrompt.includes('(America/Los_Angeles, 20'))
+		assert.ok(smsPrompt.includes('- Use this real-time reference to accurately resolve relative dates like "today", "tomorrow", "this Friday", or "next Wednesday".'))
+		const customTimeAgent = {
+			...agent,
+			system_prompt: 'You are an operator. Time right now: {{current_time}}'
+		}
+		const customVoicePrompt = retell.buildSystemPrompt(customTimeAgent)
+		assert.equal((customVoicePrompt.match(/\{\{current_time\}\}/g) || []).length, 1)
+		assert.ok(!customVoicePrompt.includes('## Current Date & Time'))
+		const customSmsPrompt = sms.buildSmsSystemPrompt(customTimeAgent, '+15551234567')
+		assert.ok(customSmsPrompt.includes('Time right now: '))
+		assert.ok(customSmsPrompt.includes('(America/Los_Angeles, 20'))
+		assert.ok(!customSmsPrompt.includes('{{current_time}}'))
+		assert.ok(!customSmsPrompt.includes('## Current Date & Time'))
+		const webCall = await voice.startWebCall(agent.id, { callerPhone: '+15551234567' })
+		assert.ok(webCall.dynamic_variables.current_time)
+		assert.ok(webCall.dynamic_variables.current_time.includes('(America/Los_Angeles, 20'))
+		const retellInit = await voice.handleAgentInitiation(agent.id, {
+			headers: { 'x-retell-signature': 'mock' },
+			payload: { caller_phone: '+15551234567' }
+		})
+		assert.equal(retellInit.status, 200)
+		assert.ok(retellInit.data.dynamic_variables.current_time.includes('(America/Los_Angeles, 20'))
+		assert.equal(retellInit.data.retell_llm_dynamic_variables.current_time, retellInit.data.dynamic_variables.current_time)
+		db.prepare(`UPDATE agents SET voice_provider = 'elevenlabs' WHERE id = ?`).run(agent.id)
+		const mcpToken = agents.getAgentMcpToken(agent.id)
+		const elevenInit = await voice.handleAgentInitiation(agent.id, {
+			headers: { authorization: `Bearer ${mcpToken}` },
+			payload: { caller_phone: '+15551234567' }
+		})
+		assert.equal(elevenInit.status, 200)
+		assert.ok(elevenInit.data.dynamic_variables.current_time.includes('(America/Los_Angeles, 20'))
 	})
 })

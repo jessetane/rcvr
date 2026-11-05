@@ -1,5 +1,6 @@
 import crypto from 'crypto'
 import db from './db.js'
+import { fmtCurrentTime } from './util.js'
 import { normalizePhone, isTestPhone, generateTestPhone, getPhoneNumberSid, assignNumberToTrunk } from './phone.js'
 import { VoiceProvider, ElevenLabsProvider, RetellProvider, getProvider } from './voice/index.js'
 import { getFormattedRecentHistory } from './interactions.js'
@@ -124,6 +125,21 @@ async function setupOrMigrateAgent (agent, newProviderName, sipConfig) {
 	return { agentId: currentAgentId, providerName: effectiveProviderName }
 }
 
+function buildDynamicVariables (agent, { interactionId = '', callerPhone = '' } = {}) {
+	const formattedHistory = getFormattedRecentHistory(agent.id, callerPhone || null, { limit: 4, excludeId: interactionId || null })
+	const activeNotes = listNotes(agent.id)
+	const formattedNotes = formatNotesPrompt(activeNotes)
+	return {
+		interaction_id: interactionId || '',
+		current_time: fmtCurrentTime(agent.timezone || process.env.TIMEZONE || 'America/New_York'),
+		system__caller_id: callerPhone || '',
+		caller_phone: callerPhone || '',
+		caller_id: callerPhone || '',
+		interaction_history: formattedHistory,
+		team_notes: formattedNotes
+	}
+}
+
 async function startWebCall (agentId, { callerPhone = null, userId = null } = {}) {
 	const agent = db.prepare('SELECT * FROM agents WHERE id = ?').get(agentId)
 	if (!agent) {
@@ -164,21 +180,8 @@ async function startWebCall (agentId, { callerPhone = null, userId = null } = {}
 	if (!simulatedPhone) {
 		simulatedPhone = userId ? generateTestPhone(`${userId}:${agent.id}`) : generateTestPhone(agent.id)
 	}
-	let formattedHistory = ''
-	try {
-		formattedHistory = getFormattedRecentHistory(agent.id, simulatedPhone, { limit: 4 })
-	} catch (e) {}
-	const activeNotes = listNotes(agent.id)
-	const formattedNotes = formatNotesPrompt(activeNotes)
 	const interactionId = crypto.randomBytes(16).toString('hex')
-	const dynamicVariables = {
-		interaction_id: interactionId,
-		system__caller_id: simulatedPhone,
-		caller_phone: simulatedPhone,
-		caller_id: simulatedPhone,
-		interaction_history: formattedHistory,
-		team_notes: formattedNotes
-	}
+	const dynamicVariables = buildDynamicVariables(agent, { interactionId, callerPhone: simulatedPhone })
 	const result = await provider.createWebCall(voiceAgentId || agent.id, { dynamic_variables: dynamicVariables })
 	const convId = result.call_id || `web_voice_${crypto.randomBytes(12).toString('hex')}`
 	let initialInteraction = null
@@ -293,17 +296,7 @@ async function handleAgentInitiation (agentId, { headers = {}, rawBody = '', pay
 	} catch (err) {
 		console.warn('[Voice Initiation] Could not record initial interaction:', err.message)
 	}
-	const formattedHistory = getFormattedRecentHistory(agent.id, callerPhone, { limit: 4, excludeId: initialInteraction?.id })
-	const activeNotes = listNotes(agent.id)
-	const formattedNotes = formatNotesPrompt(activeNotes)
-	const dynamicVariables = {
-		interaction_id: initialInteraction?.id || '',
-		interaction_history: formattedHistory,
-		team_notes: formattedNotes,
-		system__caller_id: callerPhone || '',
-		caller_phone: callerPhone || '',
-		caller_id: callerPhone || ''
-	}
+	const dynamicVariables = buildDynamicVariables(agent, { interactionId: initialInteraction?.id, callerPhone })
 	return {
 		status: 200,
 		data: provider.formatInitiationResponse(dynamicVariables)
