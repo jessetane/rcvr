@@ -249,6 +249,7 @@ class RetellProvider extends VoiceProvider {
 		}
 		return {
 			callId: call.call_id,
+			interactionId: call.retell_llm_dynamic_variables?.interaction_id || call.dynamic_variables?.interaction_id || null,
 			agentId: call.agent_id || payload.agent_id || null,
 			callerPhone: call.from_number || call.retell_llm_dynamic_variables?.caller_phone || call.retell_llm_dynamic_variables?.system__caller_id || call.dynamic_variables?.caller_phone || null,
 			durationSeconds: call.duration_ms != null ? call.duration_ms / 1000 : 0,

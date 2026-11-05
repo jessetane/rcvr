@@ -351,6 +351,15 @@ class AgentTest extends HTMLElement {
 						type: 'pong',
 						event_id: msg.ping_event.event_id
 					}))
+				} else if (msg.type === 'conversation_initiation_metadata' && msg.conversation_initiation_metadata_event?.conversation_id) {
+					const convId = msg.conversation_initiation_metadata_event.conversation_id
+					if (this.voiceInteractionId && this.currentAgentId) {
+						request(`/api/agents/${this.currentAgentId}/interactions/${this.voiceInteractionId}`, {
+							method: 'PATCH',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify({ conversation_id: convId })
+						}).catch(() => {})
+					}
 				} else if (msg.type === 'audio' && msg.audio_event?.audio_base_64) {
 					this.playPcmChunk(msg.audio_event.audio_base_64)
 				} else if (msg.type === 'interruption') {

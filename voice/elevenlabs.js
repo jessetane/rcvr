@@ -216,6 +216,7 @@ class ElevenLabsProvider extends VoiceProvider {
 		}
 		return {
 			callId: data.conversation_id,
+			interactionId: data.conversation_initiation_client_data?.dynamic_variables?.interaction_id || data.metadata?.client_data?.dynamic_variables?.interaction_id || null,
 			agentId: data.agent_id || payload.agent_id || null,
 			callerPhone: data.metadata?.phone_call?.external_number || data.conversation_initiation_client_data?.dynamic_variables?.caller_phone || data.metadata?.client_data?.dynamic_variables?.caller_phone || data.metadata?.client_data?.dynamic_variables?.system__caller_id || data.user_id || null,
 			durationSeconds: data.metadata?.call_duration_secs ?? data.call_duration_secs ?? 0,

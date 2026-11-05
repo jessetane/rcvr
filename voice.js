@@ -170,7 +170,9 @@ async function startWebCall (agentId, { callerPhone = null, userId = null } = {}
 	} catch (e) {}
 	const activeNotes = listNotes(agent.id)
 	const formattedNotes = formatNotesPrompt(activeNotes)
+	const interactionId = crypto.randomBytes(16).toString('hex')
 	const dynamicVariables = {
+		interaction_id: interactionId,
 		system__caller_id: simulatedPhone,
 		caller_phone: simulatedPhone,
 		caller_id: simulatedPhone,
@@ -184,10 +186,10 @@ async function startWebCall (agentId, { callerPhone = null, userId = null } = {}
 		initialInteraction = db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(convId)
 		if (!initialInteraction) {
 			initialInteraction = db.prepare(`
-				INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
-				VALUES (?, ?, ?, 'voice', 0, datetime('now'), datetime('now'))
+				INSERT INTO interactions (id, conversation_id, agent_id, caller_phone, channel, billable, created_at, updated_at)
+				VALUES (?, ?, ?, ?, 'voice', 0, datetime('now'), datetime('now'))
 				RETURNING *
-			`).get(convId, agent.id, simulatedPhone)
+			`).get(interactionId, convId, agent.id, simulatedPhone)
 		}
 		notifyChange({ agentId: agent.id, interactionId: initialInteraction?.id })
 	} catch (err) {
@@ -295,6 +297,7 @@ async function handleAgentInitiation (agentId, { headers = {}, rawBody = '', pay
 	const activeNotes = listNotes(agent.id)
 	const formattedNotes = formatNotesPrompt(activeNotes)
 	const dynamicVariables = {
+		interaction_id: initialInteraction?.id || '',
 		interaction_history: formattedHistory,
 		team_notes: formattedNotes,
 		system__caller_id: callerPhone || '',

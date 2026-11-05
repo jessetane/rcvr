@@ -324,20 +324,41 @@ test('In-Browser Voice & SMS Preview Testing Suite', async (t) => {
 			RETURNING *
 		`).get(`web_voice_${Date.now()}`, agent.id)
 		const elConvId = `conv_${Date.now()}`
-		await interactions.handlePostInteraction({
-			provider: 'retell',
-			callId: elConvId,
-			agentId: agent.voice_agent_id || agent.id,
-			callerPhone: '+15557654321',
-			durationSeconds: 8,
-			terminationReason: 'Client disconnected: 1005',
-			turns: [{ role: 'agent', content: 'Hello, how can I help?' }]
+		const elProvider = voice.getProvider('elevenlabs')
+		const elNormalized = elProvider.normalizePayload({
+			data: {
+				conversation_id: elConvId,
+				agent_id: agent.voice_agent_id || agent.id,
+				conversation_initiation_client_data: {
+					dynamic_variables: {
+						interaction_id: elWebPlaceholder.id,
+						caller_phone: '+15557654321'
+					}
+				},
+				metadata: {
+					call_duration_secs: 8,
+					termination_reason: 'Client disconnected: 1005'
+				},
+				transcript: [{ role: 'agent', message: 'Hello, how can I help?' }]
+			}
 		})
+		assert.equal(elNormalized.interactionId, elWebPlaceholder.id)
+		await interactions.handlePostInteraction(elNormalized)
 		const mergedRow = db.prepare('SELECT * FROM interactions WHERE id = ?').get(elWebPlaceholder.id)
 		assert.equal(mergedRow.conversation_id, elConvId)
 		assert.equal(mergedRow.duration_seconds, 8)
 		const dupCount = db.prepare('SELECT COUNT(*) as c FROM interactions WHERE agent_id = ? AND caller_phone = ?').get(agent.id, '+15557654321').c
 		assert.equal(dupCount, 2)
+		await interactions.handlePostInteraction({
+			provider: 'retell',
+			callId: `unconnected_call_${Date.now()}`,
+			agentId: agent.voice_agent_id || agent.id,
+			callerPhone: null,
+			durationSeconds: 0,
+			turns: []
+		})
+		const totalAfterPhantom = db.prepare('SELECT COUNT(*) as c FROM interactions WHERE agent_id = ?').get(agent.id).c
+		assert.equal(totalAfterPhantom, 2)
 	})
 
 	await t.test('prompt injection fencing and media attachment allowlist enforce security across voice, SMS, and history', async () => {

@@ -165,6 +165,10 @@ function update (agentId, interactionId, data = {}, userId = null) {
 			values.push(effectiveDuration)
 		}
 	}
+	if (data.conversation_id !== undefined && data.conversation_id) {
+		updates.push('conversation_id = ?')
+		values.push(data.conversation_id)
+	}
 	if (data.termination_reason !== undefined) {
 		updates.push('termination_reason = ?')
 		values.push(data.termination_reason)
@@ -684,7 +688,7 @@ async function getActiveVoiceInteraction (agentId, callerPhone) {
 }
 
 async function handlePostInteraction (data) {
-	const { callId, agentId: voiceAgentId, callerPhone: rawPhone, durationSeconds, terminationReason, transcript, turns: normalizedTurns, raw } = data
+	const { callId, interactionId, agentId: voiceAgentId, callerPhone: rawPhone, durationSeconds, terminationReason, transcript, turns: normalizedTurns, raw } = data
 	let callerPhone = rawPhone
 	if (callerPhone) {
 		try {
@@ -694,9 +698,12 @@ async function handlePostInteraction (data) {
 		}
 	}
 	if (!process.env.NODE_TEST_CONTEXT) {
-		console.log('post-interaction webhook received:', { callId, callerPhone, durationSeconds, voiceAgentId })
+		console.log('post-interaction webhook received:', { callId, interactionId, callerPhone, durationSeconds, voiceAgentId })
 	}
 	let interaction = callId ? db.prepare('SELECT * FROM interactions WHERE conversation_id = ?').get(callId) : null
+	if (!interaction && interactionId) {
+		interaction = db.prepare('SELECT * FROM interactions WHERE id = ?').get(interactionId)
+	}
 	const agent = voiceAgentId ? db.prepare('SELECT id, voice_provider, status, phone FROM agents WHERE voice_agent_id = ? OR id = ?').get(voiceAgentId, voiceAgentId) : null
 	if (data.provider && agent && (agent.voice_provider || 'retell').toLowerCase() !== data.provider.toLowerCase()) {
 		return
@@ -711,13 +718,7 @@ async function handlePostInteraction (data) {
 				AND deleted_at IS NULL
 				AND (caller_phone = ? OR caller_phone = ?)
 				AND channel = 'voice'
-				AND (
-					duration_seconds IS NULL
-					OR (
-						(conversation_id LIKE 'voice_%' OR conversation_id LIKE 'web_voice_%')
-						AND datetime(created_at) >= datetime('now', '-1 hour')
-					)
-				)
+				AND duration_seconds IS NULL
 			ORDER BY created_at DESC
 			LIMIT 1
 		`).get(agent.id, callerPhone || rawPhone, rawPhone || callerPhone)
@@ -744,10 +745,14 @@ async function handlePostInteraction (data) {
 		const isUser = rawRole === 'user' || rawRole === 'caller' || rawRole === 'patient'
 		return isUser && typeof t.content === 'string' && t.content.trim().length > 0
 	})
+	const agentTurns = turns.filter(t => typeof t.content === 'string' && t.content.trim().length > 0)
 	const isWebCall = raw?.call_type === 'web_call' || raw?.call?.call_type === 'web_call' || raw?.metadata?.call_type === 'web_call'
 	const isTest = isWebCall || isTestPhone(callerPhone) || isTestPhone(rawPhone)
 	const isShortCall = duration < 15 || userTurns.length === 0
 	const billable = (isTest || isShortCall) ? 0 : 1
+	if (!interaction && duration === 0 && agentTurns.length === 0) {
+		return
+	}
 	if (interaction?.deleted_at) {
 		const finalBillable = billable === 0 ? 0 : interaction.billable
 		db.prepare(`
