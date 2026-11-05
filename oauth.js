@@ -11,6 +11,7 @@ export {
 	registerOAuthClient,
 	registerOAuthClientMetadata,
 	exchangeOAuthCode,
+	revokeOAuthToken,
 	getProtectedResourceMetadata,
 	getAuthServerMetadata
 }
@@ -58,6 +59,7 @@ function deriveClientName (clientId, explicitName = null) {
 		}
 		return host
 	}
+	if (clientId.startsWith('client_')) return null
 	return clientId.trim() || null
 }
 
@@ -250,10 +252,12 @@ async function discoverOAuth (serverUrl) {
 			const tokenEp = prmData.token_endpoint || `${origin}/oauth/token`
 			validateExternalUrl(tokenEp)
 			if (prmData.registration_endpoint) validateExternalUrl(prmData.registration_endpoint)
+			if (prmData.revocation_endpoint) validateExternalUrl(prmData.revocation_endpoint)
 			return {
 				authorizationEndpoint: prmData.authorization_endpoint,
 				tokenEndpoint: tokenEp,
 				registrationEndpoint: prmData.registration_endpoint || null,
+				revocationEndpoint: prmData.revocation_endpoint || null,
 				scopesSupported: prmData.scopes_supported || (headerScope ? [headerScope] : []),
 				resource: prmData.resource || serverUrl
 			}
@@ -266,10 +270,13 @@ async function discoverOAuth (serverUrl) {
 					const tokenEp = authMeta.token_endpoint || `${new URL(authServer).origin}/oauth/token`
 					validateExternalUrl(tokenEp)
 					if (authMeta.registration_endpoint) validateExternalUrl(authMeta.registration_endpoint)
+					const revocationEp = authMeta.revocation_endpoint || prmData.revocation_endpoint || null
+					if (revocationEp) validateExternalUrl(revocationEp)
 					return {
 						authorizationEndpoint: authMeta.authorization_endpoint,
 						tokenEndpoint: tokenEp,
 						registrationEndpoint: authMeta.registration_endpoint || null,
+						revocationEndpoint: revocationEp,
 						scopesSupported: prmData.scopes_supported || authMeta.scopes_supported || (headerScope ? [headerScope] : []),
 						resource: prmData.resource || serverUrl
 					}
@@ -283,10 +290,12 @@ async function discoverOAuth (serverUrl) {
 		const tokenEp = authMeta.token_endpoint || `${origin}/oauth/token`
 		validateExternalUrl(tokenEp)
 		if (authMeta.registration_endpoint) validateExternalUrl(authMeta.registration_endpoint)
+		if (authMeta.revocation_endpoint) validateExternalUrl(authMeta.revocation_endpoint)
 		return {
 			authorizationEndpoint: authMeta.authorization_endpoint,
 			tokenEndpoint: tokenEp,
 			registrationEndpoint: authMeta.registration_endpoint || null,
+			revocationEndpoint: authMeta.revocation_endpoint || null,
 			scopesSupported: authMeta.scopes_supported || (headerScope ? [headerScope] : []),
 			resource: serverUrl
 		}
@@ -297,6 +306,7 @@ async function discoverOAuth (serverUrl) {
 			authorizationEndpoint: headerAuthUri,
 			tokenEndpoint: `${origin}/oauth/token`,
 			registrationEndpoint: null,
+			revocationEndpoint: null,
 			scopesSupported: headerScope ? [headerScope] : [],
 			resource: serverUrl
 		}
@@ -362,6 +372,20 @@ async function exchangeOAuthCode (tokenEndpoint, code, redirectUri, codeVerifier
 	return data.access_token
 }
 
+async function revokeOAuthToken (serverUrl, token) {
+	if (!serverUrl || !token) return false
+	const parsedUrl = validateExternalUrl(serverUrl)
+	const discovered = await discoverOAuth(serverUrl).catch(() => null)
+	const revocationEndpoint = discovered?.revocationEndpoint || `${parsedUrl.origin}/oauth/revoke`
+	validateExternalUrl(revocationEndpoint)
+	const res = await fetch(revocationEndpoint, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+		body: new URLSearchParams({ token }).toString()
+	})
+	return res.ok
+}
+
 function registerOAuthClientMetadata (body = {}) {
 	if (!body || typeof body !== 'object' || Array.isArray(body)) {
 		const err = new Error('Invalid client metadata')
@@ -398,19 +422,20 @@ function registerOAuthClientMetadata (body = {}) {
 		err.status = 400
 		throw err
 	}
-	const rawClientId = (typeof body.client_id === 'string' && body.client_id.trim()) ? body.client_id.trim() : null
-	const clientId = rawClientId || `client_${crypto.randomUUID()}`
-	const needsSecret = authMethod === 'client_secret_basic' || authMethod === 'client_secret_post'
-	const rawClientSecret = (typeof body.client_secret === 'string' && body.client_secret.trim()) ? body.client_secret.trim() : null
-	const clientSecret = rawClientSecret || (needsSecret ? `cs_${crypto.randomBytes(24).toString('hex')}` : null)
-	const rawClientName = (typeof body.client_name === 'string' && body.client_name.trim()) ? body.client_name.trim() : null
-	const clientName = deriveClientName(clientId, rawClientName) || 'MCP Client'
 	const grantTypes = (Array.isArray(body.grant_types) && body.grant_types.length > 0 && body.grant_types.every(x => typeof x === 'string'))
 		? body.grant_types
 		: ['authorization_code', 'refresh_token']
 	const responseTypes = (Array.isArray(body.response_types) && body.response_types.length > 0 && body.response_types.every(x => typeof x === 'string'))
 		? body.response_types
 		: ['code']
+	const rawClientId = (typeof body.client_id === 'string' && body.client_id.trim()) ? body.client_id.trim() : null
+	const clientPrefix = grantTypes.includes('refresh_token') ? 'client_' : 'client_bearer_'
+	const clientId = rawClientId || `${clientPrefix}${crypto.randomUUID()}`
+	const needsSecret = authMethod === 'client_secret_basic' || authMethod === 'client_secret_post'
+	const rawClientSecret = (typeof body.client_secret === 'string' && body.client_secret.trim()) ? body.client_secret.trim() : null
+	const clientSecret = rawClientSecret || (needsSecret ? `cs_${crypto.randomBytes(24).toString('hex')}` : null)
+	const rawClientName = (typeof body.client_name === 'string' && body.client_name.trim()) ? body.client_name.trim() : null
+	const clientName = deriveClientName(clientId, rawClientName) || 'MCP Client'
 	return {
 		client_id: clientId,
 		client_id_issued_at: Math.floor(Date.now() / 1000),

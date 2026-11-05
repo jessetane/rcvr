@@ -462,7 +462,7 @@ export function registerAgentRoutes () {
 			throw err
 		}
 		await fetchMcpTools(mcpUrl, token)
-		const serverEntry = agents.addMcpServer(params.agentId, { url: mcpUrl, token, name })
+		const serverEntry = await agents.addMcpServer(params.agentId, { url: mcpUrl, token, name })
 		await agents.syncVoiceTools(params.agentId)
 		return { ok: true, server: serverEntry }
 	}, {
@@ -489,7 +489,7 @@ export function registerAgentRoutes () {
 		}
 	})
 	addRoute('DELETE', '/api/agents/:agentId/mcp-servers/:serverId', async ({ params }) => {
-		agents.removeMcpServer(params.agentId, params.serverId)
+		await agents.removeMcpServer(params.agentId, params.serverId)
 		await agents.syncVoiceTools(params.agentId)
 		return { ok: true }
 	}, {

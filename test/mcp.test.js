@@ -56,6 +56,9 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.equal(deriveClientName('https://custom.example.org/client.json'), 'custom.example.org')
 		assert.equal(deriveClientName('https://antigravity.google/client', 'Custom Explicit Name'), 'Custom Explicit Name')
 		assert.equal(deriveClientName('my_custom_client'), 'my_custom_client')
+		assert.equal(deriveClientName('client_12345'), null)
+		assert.equal(deriveClientName('client_bearer_12345'), null)
+		assert.equal(deriveClientName('client_12345', 'Explicit Client'), 'Explicit Client')
 		assert.equal(deriveClientName(null), null)
 	})
 
@@ -451,7 +454,7 @@ test('MCP server and OAuth discovery suite', async (t) => {
 			}),
 			err => err.status === 400 && err.code === 'invalid_request'
 		)
-		// 4. Direct browser token copy (no redirect_uri) still issues 365-day long-lived token and revokes by access_token
+		// 4. Direct browser token copy (no redirect_uri) issues non-expiring static bearer token and revokes by access_token
 		const directConsent = sessions.createConsentSession({
 			userId: user.id,
 			clientId: 'mcp_client'
@@ -465,25 +468,115 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		assert.ok(directRes.token)
 		const directRow = sessions.getToken(directRes.token)
 		assert.ok(directRow)
-		const directTtlDays = (new Date(directRow.expires_at).getTime() - Date.now()) / (24 * 60 * 60 * 1000)
-		assert.ok(directTtlDays > 360)
+		assert.equal(directRow.expires_at, null)
 		await rest.dispatchApiRequest({
 			method: 'POST',
 			url: '/oauth/revoke',
 			body: { token: directRes.token }
 		})
 		assert.equal(sessions.getToken(directRes.token), null)
-		// 5. Dormant bearer sessions (>30 days inactive) are pruned by cleanExpiredSessions
+		// 5. Dormant bearer sessions (>30 days inactive) with expires_at are pruned by cleanExpiredSessions while static bearer sessions (expires_at IS NULL) are exempt
 		const dormantToken = sessions.createToken({
 			userId: user.id,
 			name: 'Dormant Client',
 			withRefreshToken: true
 		})
+		const staticToken = sessions.createToken({
+			userId: user.id,
+			name: 'Static Bearer Client'
+		})
+		assert.equal(staticToken.expires_at, null)
 		const fortyDaysAgo = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString().replace('T', ' ').slice(0, 19)
-		db.prepare(`UPDATE sessions SET created_at = ?, last_active_at = ? WHERE id = ?`).run(fortyDaysAgo, fortyDaysAgo, dormantToken.id)
+		db.prepare(`UPDATE sessions SET created_at = ?, last_active_at = ? WHERE id IN (?, ?)`).run(fortyDaysAgo, fortyDaysAgo, dormantToken.id, staticToken.id)
 		sessions.cleanExpiredSessions()
 		assert.equal(sessions.refreshOAuthToken(dormantToken.refresh_token), null)
-		// 6. Unsupported grant_type throws 400 unsupported_grant_type
+		assert.ok(sessions.getToken(staticToken.token), 'Static bearer session with expires_at IS NULL must not be pruned by 30-day dormancy')
+		// 6. Embedded DCR client (grant_types: ['authorization_code'] without refresh_token) receives client_bearer_ ID and non-expiring static token
+		const bearerReg = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/register',
+			body: {
+				client_name: 'Embedded Agent Client',
+				redirect_uris: ['http://localhost:54321/oauth/callback'],
+				grant_types: ['authorization_code'],
+				response_types: ['code'],
+				token_endpoint_auth_method: 'none'
+			}
+		})
+		assert.ok(bearerReg.client_id.startsWith('client_bearer_'))
+		assert.deepEqual(bearerReg.grant_types, ['authorization_code'])
+		const bearerConsent = sessions.createConsentSession({
+			userId: user.id,
+			clientId: bearerReg.client_id,
+			redirectUri: 'http://localhost:54321/oauth/callback',
+			codeChallenge,
+			codeChallengeMethod: 'S256',
+			expiresInSeconds: 60
+		})
+		const bearerConsentRes = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/authorize/consent',
+			session: { user_id: user.id },
+			body: { consent_token: bearerConsent }
+		})
+		const bearerCode = new URL(bearerConsentRes.redirectUrl).searchParams.get('code')
+		const bearerTokens = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/token',
+			body: {
+				grant_type: 'authorization_code',
+				client_id: bearerReg.client_id,
+				code: bearerCode,
+				redirect_uri: 'http://localhost:54321/oauth/callback',
+				code_verifier: codeVerifier
+			}
+		})
+		assert.ok(bearerTokens.access_token)
+		assert.equal(bearerTokens.refresh_token, undefined)
+		assert.equal(bearerTokens.expires_in, undefined)
+		assert.equal(bearerTokens.token_type, 'Bearer')
+		assert.equal(bearerTokens.scope, 'mcp')
+		const bearerSessionRow = sessions.getToken(bearerTokens.access_token)
+		assert.ok(bearerSessionRow)
+		assert.equal(bearerSessionRow.expires_at, null)
+		assert.equal(bearerSessionRow.name, 'MCP Session')
+		// Verify /oauth/token rejects mismatched client_id and ignores unauthenticated client_bearer_ body param when code was issued to default client
+		const boundCode = sessions.createAuthCode({
+			userId: user.id,
+			clientId: 'client_refresh_bound',
+			redirectUri: 'http://localhost:54321/oauth/callback'
+		})
+		await assert.rejects(
+			() => rest.dispatchApiRequest({
+				method: 'POST',
+				url: '/oauth/token',
+				body: {
+					grant_type: 'authorization_code',
+					client_id: 'client_bearer_spoofed',
+					code: boundCode,
+					redirect_uri: 'http://localhost:54321/oauth/callback'
+				}
+			}),
+			err => err.status === 400 && err.code === 'invalid_grant' && err.message === 'client_id mismatch'
+		)
+		const defaultClientCode = sessions.createAuthCode({
+			userId: user.id,
+			clientId: 'mcp_client',
+			redirectUri: 'http://localhost:54321/oauth/callback'
+		})
+		const unspoofedTokens = await rest.dispatchApiRequest({
+			method: 'POST',
+			url: '/oauth/token',
+			body: {
+				grant_type: 'authorization_code',
+				client_id: 'client_bearer_spoofed',
+				code: defaultClientCode,
+				redirect_uri: 'http://localhost:54321/oauth/callback'
+			}
+		})
+		assert.ok(unspoofedTokens.refresh_token, 'Unauthenticated client_id=client_bearer_... body param must not downgrade default client code to static bearer')
+		assert.equal(unspoofedTokens.expires_in, 3600)
+		// 7. Unsupported grant_type throws 400 unsupported_grant_type
 		await assert.rejects(
 			() => rest.dispatchApiRequest({
 				method: 'POST',
@@ -645,12 +738,35 @@ test('MCP server and OAuth discovery suite', async (t) => {
 					authorization_endpoint: `http://localhost:${authServer.address().port}/oauth2/authorize`,
 					token_endpoint: `http://localhost:${authServer.address().port}/oauth2/token`,
 					registration_endpoint: `http://localhost:${authServer.address().port}/oauth2/register`,
+					revocation_endpoint: `http://localhost:${authServer.address().port}/oauth2/revoke`,
 					scopes_supported: ['mcp']
 				}))
+			} else if (req.url === '/oauth2/register' && req.method === 'POST') {
+				let raw = ''
+				req.on('data', c => { raw += c })
+				req.on('end', () => {
+					const body = JSON.parse(raw || '{}')
+					res.writeHead(201, { 'Content-Type': 'application/json' })
+					res.end(JSON.stringify({
+						client_id: 'client_bearer_mock_123',
+						client_name: body.client_name || 'MCP Client',
+						redirect_uris: body.redirect_uris || [],
+						grant_types: body.grant_types || ['authorization_code']
+					}))
+				})
+			} else if (req.url === '/oauth2/revoke' && req.method === 'POST') {
+				let raw = ''
+				req.on('data', c => { raw += c })
+				req.on('end', () => {
+					authServer.revokedTokens.push(new URLSearchParams(raw).get('token'))
+					res.writeHead(200, { 'Content-Type': 'application/json' })
+					res.end(JSON.stringify({ status: 'ok' }))
+				})
 			} else {
 				res.writeHead(404).end()
 			}
 		})
+		authServer.revokedTokens = []
 		await new Promise(resolve => authServer.listen(0, resolve))
 		const authPort = authServer.address().port
 		const resourceServer = createServer((req, res) => {
@@ -673,13 +789,39 @@ test('MCP server and OAuth discovery suite', async (t) => {
 		await new Promise(resolve => resourceServer.listen(0, resolve))
 		const resourcePort = resourceServer.address().port
 		try {
-			const discovered = await discoverOAuth(`http://localhost:${resourcePort}/mcp/endpoint`)
+			const mcpEndpointUrl = `http://localhost:${resourcePort}/mcp/endpoint`
+			const discovered = await discoverOAuth(mcpEndpointUrl)
 			assert.ok(discovered)
 			assert.equal(discovered.authorizationEndpoint, `http://localhost:${authPort}/oauth2/authorize`)
 			assert.equal(discovered.tokenEndpoint, `http://localhost:${authPort}/oauth2/token`)
 			assert.equal(discovered.registrationEndpoint, `http://localhost:${authPort}/oauth2/register`)
+			assert.equal(discovered.revocationEndpoint, `http://localhost:${authPort}/oauth2/revoke`)
 			assert.deepEqual(discovered.scopesSupported, ['mcp'])
-			assert.equal(discovered.resource, `http://localhost:${resourcePort}/mcp/endpoint`)
+			assert.equal(discovered.resource, mcpEndpointUrl)
+			// Verify startMcpServerOAuth sets client_name on the authorize redirect URL
+			const testAgent = await agents.create({ name: 'Revoke Disconnect Agent' })
+			const started = await agents.startMcpServerOAuth(testAgent.id, mcpEndpointUrl, 'http://localhost:8080')
+			const startedUrl = new URL(started.redirectUrl)
+			assert.equal(startedUrl.searchParams.get('client_id'), 'client_bearer_mock_123')
+			assert.ok(startedUrl.searchParams.get('client_name'), 'startMcpServerOAuth must pass client_name on authorize redirect URL')
+			// Verify re-adding an MCP server with a new token revokes the old token upstream
+			const serverEntry = await agents.addMcpServer(testAgent.id, { url: mcpEndpointUrl, token: 'tok_initial_111' })
+			await agents.addMcpServer(testAgent.id, { url: mcpEndpointUrl, token: 'tok_disconnect_123' })
+			assert.deepEqual(authServer.revokedTokens, ['tok_initial_111'])
+			// Verify disconnecting an MCP server or deleting a sandbox agent revokes the token upstream via RFC 7009
+			await agents.removeMcpServer(testAgent.id, serverEntry.id)
+			assert.deepEqual(authServer.revokedTokens, ['tok_initial_111', 'tok_disconnect_123'])
+			assert.equal(agents.listMcpServers(testAgent.id).length, 0)
+			await agents.addMcpServer(testAgent.id, { url: mcpEndpointUrl, token: 'tok_delete_agent_456' })
+			await agents.deleteAgent(testAgent.id)
+			assert.deepEqual(authServer.revokedTokens, ['tok_initial_111', 'tok_disconnect_123', 'tok_delete_agent_456'])
+			// Verify deleting a sandbox agent that has interactions also revokes and removes its MCP servers
+			const agentWithHistory = await agents.create({ name: 'Sandbox Agent With Interactions' })
+			db.prepare(`INSERT INTO interactions (conversation_id, agent_id, caller_phone, channel) VALUES (?, ?, '+15550001111', 'sms')`).run(`conv_hist_${agentWithHistory.id}`, agentWithHistory.id)
+			await agents.addMcpServer(agentWithHistory.id, { url: mcpEndpointUrl, token: 'tok_history_agent_789' })
+			await agents.deleteAgent(agentWithHistory.id)
+			assert.deepEqual(authServer.revokedTokens, ['tok_initial_111', 'tok_disconnect_123', 'tok_delete_agent_456', 'tok_history_agent_789'])
+			assert.equal(agents.listMcpServers(agentWithHistory.id).length, 0)
 		} finally {
 			authServer.close()
 			resourceServer.close()

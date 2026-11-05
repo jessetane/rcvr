@@ -160,7 +160,7 @@ function transitionToOauthConsent (sessionId, userId, verifiedIdentities, return
 		UPDATE sessions
 		SET user_id = ?, type = 'oauth_consent', name = ?, client_id = ?, verified_identities = ?, meta = ?, expires_at = ?
 		WHERE id = ?
-	`).run(userId, `${clientName || clientId} OAuth Consent`, clientId, JSON.stringify(verifiedIdentities), JSON.stringify(consentMeta), consentExpiresAt, sessionId)
+	`).run(userId, `${clientName || 'MCP'} OAuth Consent`, clientId, JSON.stringify(verifiedIdentities), JSON.stringify(consentMeta), consentExpiresAt, sessionId)
 	return sessionId
 }
 
@@ -868,7 +868,7 @@ function approveOAuthConsent (consentToken, sessionUserId = null) {
 		code_challenge: consent.codeChallenge,
 		code_challenge_method: consent.codeChallengeMethod
 	})
-	const clientLabel = consent.clientName || deriveClientName(consent.clientId) || consent.clientId || 'MCP'
+	const clientLabel = consent.clientName || deriveClientName(consent.clientId) || 'MCP'
 	const code = createAuthCode({
 		userId: consent.userId,
 		clientId: consent.clientId || 'mcp_client',
@@ -888,13 +888,12 @@ function approveOAuthConsent (consentToken, sessionUserId = null) {
 	const mcpToken = createToken({
 		userId: consent.userId,
 		clientId: consent.clientId || 'mcp_client',
-		name: `${clientLabel} Session`,
-		expiresInDays: 365
+		name: `${clientLabel} Session`
 	})
 	return { token: mcpToken.token }
 }
 
-function exchangeOAuthToken ({ grant_type: grantType, code, redirect_uri: redirectUri, code_verifier: codeVerifier, refresh_token: refreshToken } = {}) {
+function exchangeOAuthToken ({ grant_type: grantType, code, redirect_uri: redirectUri, code_verifier: codeVerifier, refresh_token: refreshToken, client_id: clientIdParam } = {}) {
 	const effectiveGrantType = grantType || 'authorization_code'
 	if (effectiveGrantType !== 'authorization_code' && effectiveGrantType !== 'refresh_token') {
 		const err = new Error(`Unsupported grant_type: ${effectiveGrantType}`)
@@ -937,6 +936,12 @@ function exchangeOAuthToken ({ grant_type: grantType, code, redirect_uri: redire
 		err.status = 400
 		throw err
 	}
+	if (authCode.client_id && authCode.client_id !== 'mcp_client' && clientIdParam && authCode.client_id !== clientIdParam) {
+		const err = new Error('client_id mismatch')
+		err.code = 'invalid_grant'
+		err.status = 400
+		throw err
+	}
 	if (authCode.code_challenge) {
 		if (!codeVerifier) {
 			const err = new Error('Missing code_verifier')
@@ -957,19 +962,19 @@ function exchangeOAuthToken ({ grant_type: grantType, code, redirect_uri: redire
 			throw err
 		}
 	}
-	const clientLabel = authCode.client_name || deriveClientName(authCode.client_id) || authCode.client_id || 'MCP'
+	const clientId = authCode.client_id || 'mcp_client'
+	const clientLabel = authCode.client_name || deriveClientName(clientId) || 'MCP'
+	const withRefreshToken = !clientId.startsWith('client_bearer_')
 	const mcpToken = createToken({
 		userId: authCode.user_id,
-		clientId: authCode.client_id || 'mcp_client',
+		clientId,
 		name: `${clientLabel} Session`,
-		expiresInSeconds: 3600,
-		withRefreshToken: true
+		withRefreshToken
 	})
 	return {
 		access_token: mcpToken.token,
-		refresh_token: mcpToken.refresh_token,
+		...(withRefreshToken ? { refresh_token: mcpToken.refresh_token, expires_in: mcpToken.expires_in } : {}),
 		token_type: 'Bearer',
-		expires_in: 3600,
 		scope: 'mcp'
 	}
 }

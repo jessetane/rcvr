@@ -242,7 +242,7 @@ test('Identities data model & MFA test suite', async (t) => {
 		const session = auth.getSession(token.token)
 		assert.ok(session)
 		assert.equal(session.user_id, user.id)
-		assert.ok(session.expires_at)
+		assert.equal(session.expires_at, null)
 	})
 
 	await t.test('MFA session status polling and factor selection by identity_id', async () => {

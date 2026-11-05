@@ -17,7 +17,7 @@ import {
 } from './phone.js'
 import { sendMail } from './email.js'
 import { fetchMcpTools, callMcpTool, formatMcpContent, formatMcpError, getPrincipalTools, interactionTools } from './mcp.js'
-import { discoverOAuth, registerOAuthClient, generatePkce, exchangeOAuthCode } from './oauth.js'
+import { discoverOAuth, registerOAuthClient, generatePkce, exchangeOAuthCode, revokeOAuthToken } from './oauth.js'
 import { getAppName, parseDate, escapeHtml, validateAndNormalizeIdentifier } from './util.js'
 import { notifyChange } from './events.js'
 import { setupOrMigrateAgent, getProvider } from './voice.js'
@@ -60,6 +60,7 @@ export {
 	listMcpServers,
 	addMcpServer,
 	removeMcpServer,
+	removeAllMcpServers,
 	getAgentMcpToken,
 	getMcpServers,
 	getTools,
@@ -584,11 +585,11 @@ async function remove (agentId, requestingUserId = null) {
 				}
 			}
 		}
+		await removeAllMcpServers(agentId)
 		const hasInteractions = db.prepare('SELECT 1 FROM interactions WHERE agent_id = ? LIMIT 1').get(agentId)
 		if (!hasInteractions) {
 			const hardDeleteTx = db.transaction(() => {
 				db.prepare('DELETE FROM notes WHERE agent_id = ?').run(agentId)
-				db.prepare('DELETE FROM agent_mcp_servers WHERE agent_id = ?').run(agentId)
 				db.prepare('DELETE FROM agent_team WHERE agent_id = ?').run(agentId)
 				db.prepare('DELETE FROM agents WHERE id = ?').run(agentId)
 			})
@@ -660,6 +661,7 @@ async function startMcpServerOAuth (agentId, mcpUrl, baseUrl = null, userId = nu
 	const authUrl = new URL(oauthInfo.authorizationEndpoint)
 	authUrl.searchParams.set('response_type', 'code')
 	authUrl.searchParams.set('client_id', clientId)
+	authUrl.searchParams.set('client_name', getAppName())
 	authUrl.searchParams.set('redirect_uri', redirectUri)
 	authUrl.searchParams.set('code_challenge', challenge)
 	authUrl.searchParams.set('code_challenge_method', 'S256')
@@ -701,7 +703,7 @@ async function completeMcpServerOAuth ({ code, state, error, userId = null }) {
 	} catch (err) {
 		console.warn('Failed to introspect tools during OAuth callback:', err.message)
 	}
-	addMcpServer(oauthState.agent_id, { url: oauthState.mcp_url, token })
+	await addMcpServer(oauthState.agent_id, { url: oauthState.mcp_url, token })
 	await syncVoiceTools(oauthState.agent_id)
 	return { agentId: oauthState.agent_id, redirectPath: `/agents/${oauthState.agent_id}/settings` }
 }
@@ -1224,7 +1226,20 @@ function listMcpServers (agentId) {
 	`).all(agentId)
 }
 
-function addMcpServer (agentId, { url, token = '', name = null }) {
+async function revokeServerTokens (servers) {
+	await Promise.allSettled(servers.map(async s => {
+		if (!s?.url || !s?.token) return
+		try {
+			await revokeOAuthToken(s.url, s.token)
+		} catch (err) {
+			if (!process.env.NODE_TEST_CONTEXT) {
+				console.warn(`[MCP] Warning: Failed to revoke upstream token for ${s.url}: ${err.message}`)
+			}
+		}
+	}))
+}
+
+async function addMcpServer (agentId, { url, token = '', name = null }) {
 	invalidateMcpToolsCache(agentId)
 	let serverName = name
 	if (!serverName) {
@@ -1234,9 +1249,12 @@ function addMcpServer (agentId, { url, token = '', name = null }) {
 			serverName = 'mcp-server'
 		}
 	}
-	const existing = db.prepare(`SELECT id FROM agent_mcp_servers WHERE agent_id = ? AND url = ?`).get(agentId, url)
+	const existing = db.prepare(`SELECT id, token FROM agent_mcp_servers WHERE agent_id = ? AND url = ?`).get(agentId, url)
 	if (existing) {
 		db.prepare(`UPDATE agent_mcp_servers SET name = ?, token = ? WHERE id = ?`).run(serverName, token, existing.id)
+		if (existing.token && existing.token !== token) {
+			await revokeServerTokens([{ url, token: existing.token }])
+		}
 		return { id: existing.id, name: serverName, url }
 	}
 	const result = db.prepare(`
@@ -1247,9 +1265,23 @@ function addMcpServer (agentId, { url, token = '', name = null }) {
 	return { id: result.id, name: serverName, url }
 }
 
-function removeMcpServer (agentId, serverId) {
+async function removeMcpServer (agentId, serverId) {
 	invalidateMcpToolsCache(agentId)
+	const row = db.prepare(`SELECT url, token FROM agent_mcp_servers WHERE id = ? AND agent_id = ?`).get(serverId, agentId)
 	db.prepare(`DELETE FROM agent_mcp_servers WHERE id = ? AND agent_id = ?`).run(serverId, agentId)
+	if (row) {
+		await revokeServerTokens([row])
+	}
+	return true
+}
+
+async function removeAllMcpServers (agentId) {
+	invalidateMcpToolsCache(agentId)
+	const rows = db.prepare(`SELECT url, token FROM agent_mcp_servers WHERE agent_id = ?`).all(agentId)
+	db.prepare(`DELETE FROM agent_mcp_servers WHERE agent_id = ?`).run(agentId)
+	if (rows.length > 0) {
+		await revokeServerTokens(rows)
+	}
 	return true
 }
 

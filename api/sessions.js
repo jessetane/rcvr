@@ -48,7 +48,7 @@ function parseVerifiedIdentities (json) {
 function cleanExpiredSessions () {
 	try {
 		db.prepare(`DELETE FROM sessions WHERE expires_at IS NOT NULL AND datetime(expires_at) < datetime('now') AND NOT (type = 'bearer' AND json_extract(meta, '$.refresh_token') IS NOT NULL)`).run()
-		db.prepare(`DELETE FROM sessions WHERE type = 'bearer' AND datetime(COALESCE(last_active_at, created_at)) < datetime('now', '-30 days')`).run()
+		db.prepare(`DELETE FROM sessions WHERE type = 'bearer' AND expires_at IS NOT NULL AND datetime(COALESCE(last_active_at, created_at)) < datetime('now', '-30 days')`).run()
 	} catch (e) {}
 }
 
@@ -291,11 +291,11 @@ function consumeAuthCode (code) {
 	}
 }
 
-function createToken ({ userId, name = 'MCP Client', clientId = 'mcp_client', expiresInSeconds = null, expiresInDays = 365, withRefreshToken = false }) {
+function createToken ({ userId, name = 'MCP Client', clientId = 'mcp_client', expiresInSeconds = null, expiresInDays = null, withRefreshToken = false }) {
 	const id = crypto.randomBytes(16).toString('hex')
 	const token = crypto.randomBytes(32).toString('base64url')
-	const ttlSeconds = expiresInSeconds || (withRefreshToken ? 3600 : (expiresInDays ? expiresInDays * 24 * 60 * 60 : 100 * 365 * 24 * 60 * 60))
-	const expiresAt = new Date(Date.now() + (ttlSeconds * 1000)).toISOString()
+	const ttlSeconds = expiresInSeconds || (withRefreshToken ? 3600 : (expiresInDays ? expiresInDays * 24 * 60 * 60 : null))
+	const expiresAt = ttlSeconds ? new Date(Date.now() + (ttlSeconds * 1000)).toISOString() : null
 	const refreshToken = withRefreshToken ? crypto.randomBytes(32).toString('base64url') : null
 	const meta = JSON.stringify({
 		access_token: token,

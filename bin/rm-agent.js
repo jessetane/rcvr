@@ -2,7 +2,7 @@
 
 import 'dotenv/config'
 import db from '../db.js'
-import { releaseAgentPhone } from '../agents.js'
+import { releaseAgentPhone, removeAllMcpServers } from '../agents.js'
 import { getProvider } from '../voice.js'
 
 const args = process.argv.slice(2)
@@ -52,6 +52,7 @@ if (releasePhone) {
 }
 
 // 3. Database Cleanup
+await removeAllMcpServers(agent.id)
 const deleteAgent = db.transaction((id) => {
 	// Delete related records
 	db.prepare('DELETE FROM agent_team WHERE agent_id = ?').run(id)
