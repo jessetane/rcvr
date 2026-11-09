@@ -321,10 +321,14 @@ class RetellProvider extends VoiceProvider {
 			this.buildSystemPrompt(options),
 			this.buildTools(options)
 		])
+		const model = options.model || process.env.RETELL_MODEL || 'gemini-3.0-flash'
 		const llm = await this.apiRequest('https://api.retellai.com/create-retell-llm', 'POST', {
 			general_prompt: systemPrompt,
 			begin_message: this.buildFirstMessage(options),
-			model: options.model || process.env.RETELL_MODEL || 'gemini-2.5-flash',
+			model_config: {
+				type: 'cascading',
+				primary: { model }
+			},
 			start_speaker: 'agent',
 			general_tools: generalTools,
 			mcps: this.buildMcps(options)
@@ -362,7 +366,12 @@ class RetellProvider extends VoiceProvider {
 			mcps: this.buildMcps(config)
 		}
 		const model = config.model || process.env.RETELL_MODEL
-		if (model) llmUpdate.model = model
+		if (model) {
+			llmUpdate.model_config = {
+				type: 'cascading',
+				primary: { model }
+			}
+		}
 		await this.apiRequest(`https://api.retellai.com/update-retell-llm/${llmId}`, 'PATCH', llmUpdate)
 		const agentBody = {}
 		if (config.name) agentBody.agent_name = config.name

@@ -143,5 +143,5 @@ Key environment variables configured in `.env`:
 | `ELEVENLABS_API_KEY` | ElevenLabs API key | — |
 | `ELEVENLABS_MODEL` | Default ElevenLabs LLM model | `gemini-2.5-flash` |
 | `RETELL_API_KEY` | Retell AI API key | — |
-| `RETELL_MODEL` | Default Retell LLM model | `gemini-2.5-flash` |
+| `RETELL_MODEL` | Default Retell LLM model | `gemini-3.0-flash` |
 

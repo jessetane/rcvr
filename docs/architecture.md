@@ -137,7 +137,7 @@ TWILIO_MESSAGING_SERVICE_SID Twilio Messaging Service SID
 ELEVENLABS_API_KEY           ElevenLabs API key
 ELEVENLABS_MODEL             ElevenLabs LLM model (default: gemini-2.5-flash)
 RETELL_API_KEY               Retell AI API key
-RETELL_MODEL                 Retell LLM model (default: gemini-2.5-flash)
+RETELL_MODEL                 Retell LLM model (default: gemini-3.0-flash)
 SMS_SESSION_TTL_SECONDS      Inactivity window before SMS conversation expires (default: 900)
 SMS_DEBOUNCE_MS              Inbound message debounce buffer (default: 1000)
 SMS_SUMMARY_DEBOUNCE_MS      Inactivity debounce before auto-summarizing SMS (default: 90000)
