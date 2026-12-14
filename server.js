@@ -17,10 +17,11 @@ setInterval(() => interactions.reconcilePendingSummaries().catch(e => console.er
 await agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Startup Error]', e))
 setInterval(() => agents.reconcileExpiredPhones().catch(e => console.error('[Expired Phones Interval Error]', e)), 60 * 60 * 1000).unref()
 
+const HOST = process.env.HOST || '::'
 const PORT = process.env.PORT || 8080
 const server = http.createServer(handleHttpRequest)
-server.listen(PORT, () => {
-	console.log(`server listening on port ${PORT}`)
+server.listen(PORT, HOST, () => {
+	console.log(`server listening on ${HOST}:${PORT}`)
 })
 
 const wsServer = new WebSocketServer({ server })
