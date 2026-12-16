@@ -1,6 +1,7 @@
 {
   "name": "rcvr",
   "version": "1.0.0",
+  "description": "Omnichannel AI interaction platform",
   "type": "module",
   "scripts": {
     "test": "DB_FILE=:memory: node --test --test-reporter=dot 'test/**/*.js'"
